@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import time
 from collections import Counter
 
 import torch
@@ -73,6 +74,9 @@ def build_subset(name: str, n: int, seed: int, buffer_size: int = 1000) -> Datas
     stream = load_dataset(hub_id, conf, split=split, streaming=True)
     stream = stream.shuffle(seed=seed, buffer_size=buffer_size)
     rows = []
+    t0 = time.time()
+    # The first examples take longest: the shuffle buffer must fill up first.
+    print(f"[data] {name}: downloading (the first progress line can take a few minutes) ...", flush=True)
     for i, ex in enumerate(stream):
         if len(rows) >= n:
             break
@@ -81,6 +85,9 @@ def build_subset(name: str, n: int, seed: int, buffer_size: int = 1000) -> Datas
             continue
         rows.append({"id": _id(ex, name, i), "image": img.convert("RGB"),
                      "question": ex["question"], "answers": _answers(ex)})
+        if len(rows) % 250 == 0 or len(rows) == n:   # show progress, so it is clear it is not stuck
+            print(f"[data] {name}: {len(rows)}/{n} examples ({(time.time() - t0) / 60:.1f} min)", flush=True)
+    print(f"[data] {name}: saving to disk ...", flush=True)
     return Dataset.from_list(rows, features=FEATURES)
 
 
