@@ -14,6 +14,7 @@ for the report. Later runs load it from disk.
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
@@ -22,6 +23,7 @@ from collections import Counter
 
 import torch
 from datasets import Dataset, Features, Image, Sequence, Value, load_from_disk, load_dataset
+from PIL import Image as PILImage
 
 # Added after every question, so the model gives short answers that are easy to score.
 PROMPT_SUFFIX = "\nAnswer briefly with a single word or phrase."
@@ -64,11 +66,28 @@ def _id(ex, name, i) -> str:
     return f"{name}:{i}"
 
 
-def build_subset(name: str, n: int, seed: int, buffer_size: int = 1000) -> Dataset:
+def _compact_image(img, max_side: int) -> dict:
+    """Shrink an image so its longest side is at most `max_side`, and store it as JPEG.
+
+    SmolVLM shrinks every image to this size anyway, so the model sees practically
+    the same picture. Full-size PNGs made the 3000 training images bigger than
+    2 GB, which the data library cannot store in one block ("offset overflow").
+    JPEG at this size is about 10 times smaller and uses far less memory.
+    """
+    img = img.convert("RGB")
+    if max(img.size) > max_side:
+        img.thumbnail((max_side, max_side), PILImage.LANCZOS)   # keeps the shape (aspect ratio)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=95)
+    return {"bytes": buf.getvalue(), "path": None}
+
+
+def build_subset(name: str, n: int, seed: int, buffer_size: int = 1000, max_side: int = 1024) -> Dataset:
     """Download n random examples of one dataset.
 
     The data is streamed: files are read one at a time and shuffled in a small
     buffer, so only a few files are downloaded instead of the whole dataset.
+    Images are shrunk to `max_side` pixels and stored as JPEG (see _compact_image).
     """
     hub_id, conf, split, _ = SOURCES[name]
     stream = load_dataset(hub_id, conf, split=split, streaming=True)
@@ -83,7 +102,7 @@ def build_subset(name: str, n: int, seed: int, buffer_size: int = 1000) -> Datas
         img = ex["image"]
         if img is None:                       # skip the rare example without an image
             continue
-        rows.append({"id": _id(ex, name, i), "image": img.convert("RGB"),
+        rows.append({"id": _id(ex, name, i), "image": _compact_image(img, max_side),
                      "question": ex["question"], "answers": _answers(ex)})
         if len(rows) % 250 == 0 or len(rows) == n:   # show progress, so it is clear it is not stuck
             print(f"[data] {name}: {len(rows)}/{n} examples ({(time.time() - t0) / 60:.1f} min)", flush=True)
@@ -98,6 +117,7 @@ def load_subsets(cfg, names=tuple(SOURCES), must_exist: bool = False) -> dict[st
     downloaded, so two jobs never try to download and write the same files.
     """
     data_dir = os.path.join(cfg.out_root, "data")
+    os.makedirs(data_dir, exist_ok=True)
     out = {}
     for name in names:
         n = getattr(cfg, SOURCES[name][3])
@@ -109,7 +129,7 @@ def load_subsets(cfg, names=tuple(SOURCES), must_exist: bool = False) -> dict[st
             raise FileNotFoundError(f"{path} missing - run the data cell in the notebook first")
         else:
             print(f"[data] building {name} (n={n}) ...")
-            ds = build_subset(name, n, cfg.data_seed)
+            ds = build_subset(name, n, cfg.data_seed, max_side=cfg.image_longest_edge)
             with open(path + "_ids.json", "w") as f:
                 json.dump(list(ds["id"]), f)   # list(): newer `datasets` returns a Column object
             # Save to a temporary folder first, then rename it. Renaming is instant, so if
