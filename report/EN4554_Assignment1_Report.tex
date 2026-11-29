@@ -1,19 +1,68 @@
 \documentclass[10pt,a4paper]{article}
-\usepackage[margin=1.8cm]{geometry}
+\usepackage[a4paper,top=1.9cm,bottom=1.7cm,left=1.8cm,right=1.8cm,headsep=8pt,footskip=18pt]{geometry}
 \usepackage[T1]{fontenc}
-\usepackage{lmodern}
-\usepackage{amsmath,amssymb}
+\usepackage{newtxtext,newtxmath}
+\usepackage[scaled=0.92]{helvet}
+\usepackage{microtype}
+\usepackage{amsmath}
 \usepackage{booktabs}
 \usepackage{graphicx}
+\usepackage[table]{xcolor}
 \usepackage{caption}
 \usepackage{enumitem}
-\usepackage[hidelinks]{hyperref}
-\captionsetup{font=small,labelfont=bf,skip=3pt}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[most]{tcolorbox}
+\usepackage{hyperref}
+
+%---------------------------------------------------------------------- colours
+\definecolor{accent}{RGB}{0,72,133}      % deep blue
+\definecolor{accentlight}{RGB}{228,237,247}
+\definecolor{rulegrey}{RGB}{150,160,170}
+\definecolor{textgrey}{RGB}{95,100,110}
+\definecolor{good}{RGB}{0,110,60}
+
+\hypersetup{colorlinks=true,linkcolor=accent,citecolor=accent,urlcolor=accent,
+  pdftitle={EN4554 Assignment 1: LoRA},
+  pdfauthor={Perera P.L.P. (220472T), Dissanayake D.M.A.D. (220134K)}}
+
+%---------------------------------------------------------------------- layout
+\captionsetup{font=small,labelfont={bf,color=accent},skip=3pt}
 \setlist{nosep,leftmargin=*}
 \setlength{\parskip}{3pt}
 \setlength{\parindent}{0pt}
+\renewcommand{\arraystretch}{1.08}
+\newcommand{\best}[1]{\textbf{\color{good}#1}}
+\newcommand{\lead}[1]{{\sffamily\bfseries\color{accent}#1}\enspace}
+\newcommand{\headrow}{\rowcolor{accentlight}}
+
 % Sections inside each part are numbered 1, 2, 3, ...
 \renewcommand{\thesubsection}{\arabic{subsection}}
+\titleformat{\subsection}{\sffamily\large\bfseries\color{accent}}{\thesubsection}{0.6em}{}[\vspace{-3pt}{\color{rulegrey}\titlerule[0.4pt]}]
+\titlespacing*{\subsection}{0pt}{9pt}{4pt}
+
+% Part banner
+\newcommand{\parttitle}[2]{%
+  \begin{tcolorbox}[enhanced jigsaw,colback=accent,colframe=accent,arc=2pt,boxrule=0.5pt,
+    left=8pt,right=8pt,top=5pt,bottom=5pt,before skip=4pt,after skip=6pt]
+    {\sffamily\color{white}{\small\bfseries\MakeUppercase{#1}}\\[1pt]{\large\bfseries #2}}
+  \end{tcolorbox}}
+
+% Highlight box for hypotheses / verdicts
+\newtcolorbox{keybox}{enhanced,colback=accentlight,colframe=accent,boxrule=0pt,
+  leftrule=2.5pt,arc=0pt,outer arc=0pt,left=6pt,right=6pt,top=3pt,bottom=3pt,
+  before skip=4pt,after skip=4pt}
+
+% Header and footer
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\sffamily\footnotesize\color{textgrey}EN4554 Deep Learning for Vision}
+\fancyhead[R]{\sffamily\footnotesize\color{textgrey}Assignment 1: LoRA \,|\, \leftmark}
+\fancyfoot[C]{\sffamily\footnotesize\color{textgrey}\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{{\color{rulegrey}\hrule height\headrulewidth}}
+\newcommand{\setpart}[1]{\markboth{#1}{#1}}
+
 % Smaller heading for the reference list
 \makeatletter
 \renewenvironment{thebibliography}[1]
@@ -25,17 +74,28 @@
 \makeatother
 
 \begin{document}
+\setpart{Part 1}
+\thispagestyle{empty}
+
+%====================================================================== title
+\begin{tcolorbox}[enhanced jigsaw,colback=white,colframe=accent,boxrule=0.8pt,toprule=4pt,arc=3pt,
+  left=10pt,right=10pt,top=6pt,bottom=6pt]
+\begin{minipage}[c]{0.64\linewidth}
+  {\sffamily\small\color{textgrey}EN4554 Deep Learning for Vision}\\[2pt]
+  {\sffamily\LARGE\bfseries\color{accent}Assignment 1: LoRA}\\[4pt]
+  {\small\sffamily\textbf{Code:} \href{https://github.com/AkilaDissanayake/EN4554_Assignment_1}{\nolinkurl{github.com/AkilaDissanayake/EN4554_Assignment_1}}}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.34\linewidth}\raggedleft\small\sffamily
+  \begin{tabular}{@{}l l@{}}
+    \multicolumn{1}{@{}l}{\color{textgrey}\footnotesize Index No.} & {\color{textgrey}\footnotesize Name}\\[-1pt]
+    \textbf{220472T} & Perera P.L.P.\\
+    \textbf{220134K} & Dissanayake D.M.A.D.
+  \end{tabular}
+\end{minipage}
+\end{tcolorbox}
 
 %======================================================================
-\begin{center}
-{\Large\textbf{EN4554 Deep Learning for Vision -- Assignment 1: LoRA}}\\[4pt]
-Name: \rule{4cm}{0.4pt} \qquad Index No.: \rule{3cm}{0.4pt}\\[3pt]
-\textbf{Code (public repository):} \url{https://github.com/AkilaDissanayake/EN4554_Assignment_1}
-\end{center}
-\vspace{-4pt}
-
-%======================================================================
-\section*{Part 1: Does MiLoRA's Knowledge-Preservation Claim Transfer to a Vision--Language Model?}
+\parttitle{Part 1}{Does MiLoRA's Knowledge-Preservation Claim Transfer to a Vision--Language Model?}
 
 \subsection{Central claim of the paper}
 MiLoRA~\cite{milora} initializes each LoRA adapter with the \emph{minor} singular components of the pretrained weight and freezes the principal part.
@@ -53,36 +113,38 @@ Table~7 and Figure~2 show that MiLoRA's update is about as weakly aligned with t
 \label{tab:paper}
 \begin{tabular}{lccc}
 \toprule
- & LoRA & PiSSA & MiLoRA \\
+\headrow & LoRA & PiSSA & MiLoRA \\
 \midrule
-Forgetting: cross-entropy vs.\ base model, WikiText-103 (Table~8) & 3.24 & 6.07 & \textbf{2.54} \\
+Forgetting: cross-entropy vs.\ base model, WikiText-103 (Table~8) & 3.24 & 6.07 & \best{2.54} \\
 Overlap of $\Delta W$ with top directions of $W$, $\|U^\top W V\|_F$ (Table~7; random $=1.50$) & 1.82 & 17.57 & 1.86 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \subsection{Translated hypothesis}
-\textbf{H1.} When a small VLM is fine-tuned on a text-reading VQA task (TextVQA), initializing the adapters from the minor singular components causes \emph{less forgetting} of other visual skills than LoRA or PiSSA, at a comparable gain on the target task.
+\begin{keybox}
+\textbf{\color{accent}H1.} When a small VLM is fine-tuned on a text-reading VQA task (TextVQA), initializing the adapters from the minor singular components causes \emph{less forgetting} of other visual skills than LoRA or PiSSA, at a comparable gain on the target task.
 Forgetting is measured as (i) the shift of the model's predictive distribution away from the base model on held-out tasks (the direct analogue of Table~8), and (ii) the change in held-out accuracy.
-\textbf{Mechanistic prediction:} the learned update $\Delta W$ concentrates on the bottom-$r$ singular directions of the pretrained weight $W_0$.
-\textbf{H0.} At equal rank, data and training budget, the initializations do not differ in forgetting.
+\textbf{\color{accent}Mechanistic prediction:} the learned update $\Delta W$ concentrates on the bottom-$r$ singular directions of the pretrained weight $W_0$.
+\textbf{\color{accent}H0.} At equal rank, data and training budget, the initializations do not differ in forgetting.
+\end{keybox}
 
 \subsection{Experimental setup}
-\textbf{Model.} SmolVLM-256M-Instruct~\cite{smolvlm} (SigLIP image encoder and a SmolLM2-135M language decoder; 256M parameters in total).
+\lead{Model.} SmolVLM-256M-Instruct~\cite{smolvlm} (SigLIP image encoder and a SmolLM2-135M language decoder; 256M parameters in total).
 Following the paper's VLM setup, adapters are placed on all decoder projections (q, k, v, o, gate, up, down) with rank $r=16$, dropout 0.05, and the paper's scaling convention ($\alpha=2r$ for LoRA, $\alpha=r$ for the SVD methods).
 
-\textbf{Methods.} LoRA (A random, B $=0$); PiSSA (top-$r$ components); MiLoRA (bottom-$r$); and a \emph{Random}-$r$ control (the paper's Table~6), which isolates the effect of \emph{which} subspace is chosen.
+\lead{Methods.} LoRA (A random, B $=0$); PiSSA (top-$r$ components); MiLoRA (bottom-$r$); and a \emph{Random}-$r$ control (the paper's Table~6), which isolates the effect of \emph{which} subspace is chosen.
 For the SVD methods, the chosen piece $W_{\text{sub}}$ is moved from the frozen weight into the adapter, so $W_{\text{res}}+BA=W_0$.
 We verified that the output is unchanged at initialization (maximum logit difference $\le 2.2\times10^{-4}$).
 The share of each weight's spectral energy placed in the adapter at initialization is 18.5\% for PiSSA, 4.5\% for Random and 0.36\% for MiLoRA.
 
-\textbf{Data.} One fixed sample (seed 1234) used by every run: 3000 TextVQA~\cite{textvqa} \emph{train} examples for fine-tuning; 500 TextVQA \emph{validation} examples (target task); 500 VQAv2~\cite{vqav2} and 300 DocVQA~\cite{docvqa} \emph{validation} examples (held-out retention tasks, never trained on).
+\lead{Data.} One fixed sample (seed 1234) used by every run: 3000 TextVQA~\cite{textvqa} \emph{train} examples for fine-tuning; 500 TextVQA \emph{validation} examples (target task); 500 VQAv2~\cite{vqav2} and 300 DocVQA~\cite{docvqa} \emph{validation} examples (held-out retention tasks, never trained on).
 Images are resized to a longest side of 1024\,px, which is SmolVLM's own input size.
 
-\textbf{Training.} One epoch; AdamW with learning rate $2\times10^{-4}$, cosine schedule and 3\% warm-up; effective batch size 16 (8\,$\times$\,2 accumulation); gradient-norm clipping at 1.0; bf16 mixed precision with fp32 master weights; loss on answer tokens only.
+\lead{Training.} One epoch; AdamW with learning rate $2\times10^{-4}$, cosine schedule and 3\% warm-up; effective batch size 16 (8\,$\times$\,2 accumulation); gradient-norm clipping at 1.0; bf16 mixed precision with fp32 master weights; loss on answer tokens only.
 Three seeds (0, 1, 2) per method; one NVIDIA A40 GPU.
 
-\textbf{Metrics tied to the claim.}
+\lead{Metrics tied to the claim.}
 (i)~\emph{Distribution shift}: $\mathrm{KL}(p_{\text{base}}\,\|\,p_{\text{ft}})$ per answer token on the retention sets, computed teacher-forced on the reference answer (the analogue of Table~8; lower means less forgetting).
 (ii)~\emph{Retention change}: score minus base score on VQAv2 (VQA accuracy) and DocVQA (ANLS).
 (iii)~\emph{Target gain} on TextVQA, to rule out ``forgot less because it learned less''.
@@ -96,14 +158,14 @@ Three seeds (0, 1, 2) per method; one NVIDIA A40 GPU.
 \setlength{\tabcolsep}{4.5pt}
 \begin{tabular}{lccccccc}
 \toprule
- & \multicolumn{2}{c}{TextVQA (target)} & \multicolumn{3}{c}{VQAv2 (retention)} & \multicolumn{2}{c}{DocVQA (retention)} \\
+\headrow & \multicolumn{2}{c}{TextVQA (target)} & \multicolumn{3}{c}{VQAv2 (retention)} & \multicolumn{2}{c}{DocVQA (retention)} \\
 \cmidrule(lr){2-3}\cmidrule(lr){4-6}\cmidrule(lr){7-8}
-Method & Accuracy & $\Delta$ & Accuracy & $\Delta$ & KL $\downarrow$ & ANLS $\Delta$ & KL $\downarrow$ \\
+\headrow Method & Accuracy & $\Delta$ & Accuracy & $\Delta$ & KL $\downarrow$ & ANLS $\Delta$ & KL $\downarrow$ \\
 \midrule
-Base (no fine-tuning) & 54.40 & -- & 68.14 & -- & 0 & -- & 0 \\
+\textcolor{textgrey}{Base (no fine-tuning)} & \textcolor{textgrey}{54.40} & -- & \textcolor{textgrey}{68.14} & -- & 0 & -- & 0 \\
 LoRA   & 56.77$\pm$0.49 & +2.37 & 61.65$\pm$0.36 & $-$6.49 & 12.44$\pm$0.11 & +6.40 & 4.43$\pm$0.05 \\
 PiSSA  & 57.15$\pm$0.62 & +2.75 & 63.27$\pm$2.38 & $-$4.87 & 13.73$\pm$0.92 & +3.52 & 5.24$\pm$0.33 \\
-MiLoRA & 56.99$\pm$0.28 & +2.59 & 61.96$\pm$1.06 & $-$6.18 & \textbf{12.24$\pm$0.17} & +5.59 & \textbf{4.42$\pm$0.13} \\
+MiLoRA & 56.99$\pm$0.28 & +2.59 & 61.96$\pm$1.06 & $-$6.18 & \best{12.24$\pm$0.17} & +5.59 & \best{4.42$\pm$0.13} \\
 Random & 56.15$\pm$0.33 & +1.75 & 60.57$\pm$2.10 & $-$7.57 & 12.44$\pm$0.24 & +5.28 & 4.50$\pm$0.19 \\
 \bottomrule
 \end{tabular}
@@ -116,9 +178,9 @@ Random & 56.15$\pm$0.33 & +1.75 & 60.57$\pm$2.10 & $-$7.57 & 12.44$\pm$0.24 & +5
 \label{fig:results}
 \end{figure}
 
-\textbf{Learning.} All methods gain a similar amount on TextVQA (+1.8 to +2.8 points), and MiLoRA gains slightly more than LoRA. Differences in forgetting are therefore not explained by weaker learning.
+\lead{Learning.} All methods gain a similar amount on TextVQA (+1.8 to +2.8 points), and MiLoRA gains slightly more than LoRA. Differences in forgetting are therefore not explained by weaker learning.
 
-\textbf{Forgetting (claim).} The distribution-shift ordering matches the paper: MiLoRA (12.24) $<$ LoRA (12.44) $<$ PiSSA (13.73) on VQAv2, and MiLoRA $\approx$ LoRA $<$ PiSSA on DocVQA.
+\lead{Forgetting (claim).} The distribution-shift ordering matches the paper: MiLoRA (12.24) $<$ LoRA (12.44) $<$ PiSSA (13.73) on VQAv2, and MiLoRA $\approx$ LoRA $<$ PiSSA on DocVQA.
 PiSSA's extra drift is clear, more than 1.5 standard deviations above the others.
 However, MiLoRA's advantage over LoRA (0.20 nats) is about one standard deviation and is not significant with three seeds.
 Accuracy-level retention does not separate the methods: the VQAv2 drop is $-6.2$ (MiLoRA) vs.\ $-6.5$ (LoRA), and PiSSA's smaller mean drop comes with a large spread ($\pm$2.4).
@@ -131,17 +193,19 @@ DocVQA \emph{improves} for every method (positive transfer from reading text in 
 \label{fig:subspace}
 \end{figure}
 
-\textbf{Mechanism.} The paper's explanation transfers fully (Figure~\ref{fig:subspace}).
+\lead{Mechanism.} The paper's explanation transfers fully (Figure~\ref{fig:subspace}).
 MiLoRA places 29--78\% of its update energy on the bottom-$r$ directions of $W_0$ and at most 2.5\% on the top-$r$ directions; PiSSA is the mirror image (30--79\% on the top-$r$ directions).
 LoRA and Random stay close to chance level in both subspaces.
 
-\textbf{Verdict.} H1 is \emph{partially supported}.
+\begin{keybox}
+\textbf{\color{accent}Verdict.} H1 is \emph{partially supported}.
 The mechanism and the ordering of forgetting carry over, and PiSSA clearly forgets most.
 For this 135M decoder (rank 16, one epoch), however, MiLoRA's gain over standard LoRA is marginal.
 A plausible reason is that LoRA's update is already almost orthogonal to the principal subspace (chance-level overlap in Figure~\ref{fig:subspace}), which leaves little room for improvement.
 In addition, a large share of the KL comes from a change of answer style (short, lower-case answers) that is common to all methods.
+\end{keybox}
 
-\textbf{Vision-specific extension (bonus).} MiLoRA assumes that minor singular directions carry little essential knowledge.
+\lead{Vision-specific extension (bonus).} MiLoRA assumes that minor singular directions carry little essential knowledge.
 In an image encoder they might instead encode fine detail.
 The encoder's spectrum is more concentrated than the decoder's: the bottom-16 directions hold 0.09\% of the energy, vs.\ 0.36\% in the decoder.
 We therefore placed adapters on the SigLIP encoder only (seed 0; batch size 4 with 4-step accumulation, giving the same effective batch size of 16).
@@ -152,11 +216,11 @@ We therefore placed adapters on the SigLIP encoder only (seed 0; batch size 4 wi
 \label{tab:vision}
 \begin{tabular}{lccccc}
 \toprule
-Method & TextVQA $\Delta$ & VQAv2 $\Delta$ & VQAv2 KL $\downarrow$ & DocVQA $\Delta$ & DocVQA KL $\downarrow$ \\
+\headrow Method & TextVQA $\Delta$ & VQAv2 $\Delta$ & VQAv2 KL $\downarrow$ & DocVQA $\Delta$ & DocVQA KL $\downarrow$ \\
 \midrule
-LoRA   & +0.22 & $-$5.86 & 3.85 & \textbf{+0.13} & 1.05 \\
+LoRA   & +0.22 & $-$5.86 & 3.85 & \best{+0.13} & 1.05 \\
 PiSSA  & $-$0.04 & $-$8.60 & 3.93 & $-$3.15 & 1.29 \\
-MiLoRA & $-$0.02 & \textbf{$-$4.96} & \textbf{3.73} & $-$2.35 & \textbf{0.94} \\
+MiLoRA & $-$0.02 & \best{$-$4.96} & \best{3.73} & $-$2.35 & \best{0.94} \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -167,9 +231,9 @@ This suggests that the minor directions of a vision encoder are not pure noise: 
 Encoder-only adaptation also gave no TextVQA gain, which indicates that task adaptation happens mainly in the language decoder.
 These bonus results come from a single seed and should be read as indicative.
 
-\textbf{Limitations.} One model size, rank 16, one epoch and three seeds. SmolVLM may have seen these datasets during pre-training (we therefore report changes relative to the base model). The KL values include a style shift shared by all methods.
+\lead{Limitations.} One model size, rank 16, one epoch and three seeds. SmolVLM may have seen these datasets during pre-training (we therefore report changes relative to the base model). The KL values include a style shift shared by all methods.
 
-\textbf{Code.} \texttt{part1\_milora/} in the repository linked above.
+\lead{Code.} \texttt{part1\_milora/} in the repository linked above.
 
 \begin{thebibliography}{9}\small
 \setlength{\itemsep}{0pt}
@@ -184,12 +248,10 @@ These bonus results come from a single seed and should be read as indicative.
 
 %======================================================================
 \clearpage
-\newgeometry{margin=1.4cm}
-\setlength{\parskip}{2pt}
-\captionsetup{skip=2pt}
-\section*{Part 2: LoRA Fine-Tuning a Small LLM for Tool Calling}
-\vspace{-4pt}
-\textbf{Setup.} \emph{Model:} Qwen2.5-0.5B-Instruct (494M parameters), whose chat template supports tools; calls are emitted as \texttt{<tool\_call>\{json\}</tool\_call>}.
+\setpart{Part 2}
+\parttitle{Part 2}{LoRA Fine-Tuning a Small LLM for Tool Calling}
+
+\lead{Setup.} \emph{Model:} Qwen2.5-0.5B-Instruct (494M parameters), whose chat template supports tools; calls are emitted as \texttt{<tool\_call>\{json\}</tool\_call>}.
 \emph{Tools:} \texttt{calculator} (safe arithmetic evaluator), \texttt{convert\_units} (length, mass, volume, temperature), \texttt{get\_weather} (fictional values for 24 cities) and \texttt{get\_price} (16 fictional products). The made-up values force the model to call a tool instead of answering from memory.
 \emph{Agent loop:} generate, parse the tool calls, execute them, return each result as a \texttt{tool} message, and stop on a plain-text answer or after 4 steps. Decoding is greedy, and both models use the same system prompt.
 \emph{Data:} template-generated; \textbf{600} training and \textbf{100} test requests over 7 types (weather, unit conversion, arithmetic, price, two-city weather with two parallel calls, price$\times$quantity with two sequential calls, and \textbf{24 no-tool requests}). Test requests use disjoint sentence templates and include 4 held-out cities and 3 held-out products; all 100 are unique and none appears in training.
@@ -200,11 +262,11 @@ These bonus results come from a single seed and should be read as indicative.
 \caption{Baseline vs.\ LoRA on the same 100 test requests (\%). Validity and accuracy are measured on the 76 requests that need a tool; abstention on the 24 that do not.}
 \begin{tabular}{lcccc}
 \toprule
- & Call validity & Call accuracy & Abstention & Task success \\
+\headrow & Call validity & Call accuracy & Abstention & Task success \\
 \midrule
 Baseline & 69.7 & 42.1 & 62.5 & 48.0 \\
-LoRA     & \textbf{100.0} & \textbf{89.5} & \textbf{100.0} & \textbf{85.0} \\
-Change   & +30.3 & +47.4 & +37.5 & +37.0 \\
+LoRA     & \best{100.0} & \best{89.5} & \best{100.0} & \best{85.0} \\
+\textcolor{textgrey}{Change} & \textcolor{good}{+30.3} & \textcolor{good}{+47.4} & \textcolor{good}{+37.5} & \textcolor{good}{+37.0} \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -216,7 +278,7 @@ Task success by request type, baseline $\rightarrow$ LoRA: weather 18.8$\rightar
 \caption{Failure analysis: number of failed requests per category, and what LoRA fixed, did not fix, and introduced (60 baseline failures $\rightarrow$ 15 LoRA failures).}
 \begin{tabular}{lccccc}
 \toprule
-Category & Baseline & LoRA & Fixed & Not fixed & Introduced \\
+\headrow Category & Baseline & LoRA & Fixed & Not fixed & Introduced \\
 \midrule
 No call (needed a tool, answered or asked the user instead) & 23 & 0 & 17 & 6 & 0 \\
 Wrong tool (invented or missing tool, wrong number of calls) & 19 & 8 & 16 & 3 & 0 \\
@@ -224,26 +286,30 @@ Unnecessary call (tool used for a no-tool request) & 9 & 0 & 3 & 6 & 0 \\
 Wrong answer (no tool needed, factually wrong answer) & 7 & 6 & 7 & 0 & 0 \\
 Wrong argument (right tool, wrong inputs) & 2 & 0 & 2 & 0 & 0 \\
 Ignored result (correct calls, wrong final answer) & 0 & 1 & 0 & 0 & 0 \\
+\midrule
+\textbf{Total} & \textbf{60} & \textbf{15} & \textbf{45} & \textbf{15} & \textbf{0} \\
 \bottomrule
 \end{tabular}
 \end{table}
 \vspace{-6pt}
 ``Not fixed'' counts baseline failures that still fail after LoRA, possibly in another category. All 15 LoRA failures were already failures before fine-tuning.
 
-\textbf{What LoRA fixed.} The baseline almost never failed on format (0 malformed calls). Its errors were \emph{decisions}: it asked the user for data instead of calling a tool (23), invented tools such as \texttt{sqrt} or \texttt{calculate\_total} (19), stopped after the first of two required calls, and called tools for plain questions (9).
+\lead{What LoRA fixed.} The baseline almost never failed on format (0 malformed calls). Its errors were \emph{decisions}: it asked the user for data instead of calling a tool (23), invented tools such as \texttt{sqrt} or \texttt{calculate\_total} (19), stopped after the first of two required calls, and called tools for plain questions (9).
 LoRA removed every missed and unnecessary call (validity and abstention 100\%) and taught two-step chaining: price$\times$quantity rose from 0\% to 100\%.
 
-\textbf{What it did not fix.} The remaining errors appear where the test wording is far from the training templates.
+\lead{What it did not fix.} The remaining errors appear where the test wording is far from the training templates.
 For ``Which is warmer, X or Y?'' (trained as ``Compare the weather in X and Y''), the model often queried only one city or invented \texttt{get\_temperature}.
 For ``N split evenly into k parts'', it invented a \texttt{divide} tool.
 It also made factual slips on no-tool questions (e.g., ``Mars is the largest planet''), which reflect the 0.5B model's limited knowledge rather than tool use.
 In one case its calls were correct but its final answer did not match the tool result (``ignored result'').
 LoRA introduced no new failures.
 
-\textbf{Would a better prompt alone have been enough?} Partly.
+\begin{keybox}
+\textbf{\color{accent}Would a better prompt alone have been enough?} Partly.
 A clearer system prompt with a few worked examples would likely fix many \emph{no-call} and \emph{unnecessary-call} decisions, because the baseline already writes valid calls.
 It is unlikely to teach reliable multi-step chaining (0\% $\rightarrow$ 100\% only after fine-tuning) or to stop the model from inventing tool names; these behaviors needed weight updates.
 LoRA's remaining failures on unseen phrasings also show that greater template diversity in the training data would help more than prompt changes.
+\end{keybox}
 
-\textbf{Code.} \texttt{part2\_tool\_agent/} in the repository linked above.
+\lead{Code.} \texttt{part2\_tool\_agent/} in the repository linked above.
 \end{document}
