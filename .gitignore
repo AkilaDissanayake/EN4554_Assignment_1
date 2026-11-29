@@ -1,0 +1,16 @@
+# Outputs and downloads (large, re-created by the notebooks)
+results/
+data/
+.hf_cache/
+*.pt
+*.safetensors
+
+# Python / Jupyter
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+venv/
+
+# Assignment brief (course material, not ours to publish)
+EN4554_Assignment.pdf
