@@ -1,8 +1,11 @@
-"""Four simple tools. Lookups use made-up data, so the model must call the
-tool instead of answering from memory.
+"""The four tools the assistant can use.
 
-TOOL_SCHEMAS is what the chat template sees (OpenAI/Qwen function format);
-TOOL_FUNCS maps a name to the Python implementation.
+The weather and price tools use made-up data. The model cannot know these
+values, so it has to call the tool instead of guessing.
+
+TOOL_SCHEMAS : the description of each tool that the model reads
+               (name, what it does, and which inputs it takes).
+TOOL_FUNCS   : the Python function that really runs for each tool name.
 """
 from __future__ import annotations
 
@@ -37,7 +40,8 @@ PRICE_DB = {
     "cobalt notebook": (4.60, 500), "aurora phone case": (16.80, 85),
 }
 
-# unit -> (dimension, factor to base unit). Temperature handled separately.
+# Each unit: (what it measures, how many base units it is).
+# Base units: metre, kilogram, litre. Temperature needs a formula, so it has no factor.
 _UNITS = {
     "km": ("length", 1000.0), "m": ("length", 1.0), "cm": ("length", 0.01),
     "mile": ("length", 1609.344), "ft": ("length", 0.3048), "inch": ("length", 0.0254),
@@ -45,6 +49,7 @@ _UNITS = {
     "l": ("volume", 1.0), "ml": ("volume", 0.001), "gallon": ("volume", 3.785411784),
     "celsius": ("temp", None), "fahrenheit": ("temp", None), "kelvin": ("temp", None),
 }
+# Other ways people write the same unit, mapped to the short name above.
 UNIT_ALIASES = {
     "kilometer": "km", "kilometers": "km", "kilometre": "km", "kilometres": "km",
     "meter": "m", "meters": "m", "metre": "m", "metres": "m",
@@ -59,6 +64,7 @@ UNIT_ALIASES = {
 
 
 def norm_unit(u: str) -> str:
+    """Clean a unit name, e.g. "Kilometres" -> "km", "lbs" -> "lb"."""
     u = str(u).strip().lower()
     return UNIT_ALIASES.get(u, u)
 
@@ -66,12 +72,18 @@ def norm_unit(u: str) -> str:
 # ----------------------------------------------------------------------------
 # Implementations
 # ----------------------------------------------------------------------------
+# The maths operations the calculator allows. Anything else is refused.
 _OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
         ast.Div: operator.truediv, ast.Pow: operator.pow, ast.Mod: operator.mod,
         ast.USub: operator.neg, ast.UAdd: operator.pos}
 
 
 def _eval(node):
+    """Work out a parsed expression step by step.
+
+    Only numbers, + - * / ** %, and sqrt() are allowed. This is safer than
+    Python's eval(), which would run any code the model wrote.
+    """
     if isinstance(node, ast.Expression):
         return _eval(node.body)
     if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
@@ -86,11 +98,13 @@ def _eval(node):
 
 
 def safe_eval(expression: str) -> float:
+    """Work out an arithmetic expression given as text. Accepts ^, × and ÷ too."""
     expr = str(expression).replace("^", "**").replace("×", "*").replace("÷", "/")
     return _eval(ast.parse(expr, mode="eval"))
 
 
 def calculator(expression: str) -> dict:
+    """Tool: exact arithmetic. Returns the result, or an error message the model can read."""
     try:
         v = safe_eval(expression)
         return {"expression": expression, "result": round(v, 6)}
@@ -99,6 +113,7 @@ def calculator(expression: str) -> dict:
 
 
 def convert_units(value: float, from_unit: str, to_unit: str) -> dict:
+    """Tool: convert a value between two units that measure the same thing."""
     try:
         value = float(value)
     except (TypeError, ValueError):
@@ -109,14 +124,17 @@ def convert_units(value: float, from_unit: str, to_unit: str) -> dict:
     if _UNITS[f][0] != _UNITS[t][0]:
         return {"error": f"cannot convert {from_unit} to {to_unit}"}
     if _UNITS[f][0] == "temp":
+        # Temperature: convert to Celsius first, then to the target unit.
         c = {"celsius": value, "fahrenheit": (value - 32) * 5 / 9, "kelvin": value - 273.15}[f]
         out = {"celsius": c, "fahrenheit": c * 9 / 5 + 32, "kelvin": c + 273.15}[t]
     else:
+        # Everything else: to the base unit, then to the target unit.
         out = value * _UNITS[f][1] / _UNITS[t][1]
     return {"value": value, "from_unit": f, "to_unit": t, "result": round(out, 2)}
 
 
 def get_weather(city: str, unit: str = "celsius") -> dict:
+    """Tool: today's (made-up) weather for a city, in Celsius unless asked otherwise."""
     key = str(city).strip().lower()
     if key not in WEATHER_DB:
         return {"error": f"no weather data for '{city}'"}
@@ -128,6 +146,7 @@ def get_weather(city: str, unit: str = "celsius") -> dict:
 
 
 def get_price(product: str) -> dict:
+    """Tool: a (made-up) product's price in US dollars and how many are in stock."""
     key = str(product).strip().lower()
     if key not in PRICE_DB:
         return {"error": f"product '{product}' not found"}
@@ -170,6 +189,11 @@ TOOL_SCHEMAS = [
 
 
 def run_tool(name: str, arguments: dict) -> dict:
+    """Run the named tool with the model's inputs.
+
+    Mistakes (unknown tool, wrong inputs) come back as an error message instead
+    of crashing, so the model can read the error and try again.
+    """
     if name not in TOOL_FUNCS:
         return {"error": f"unknown tool '{name}'"}
     try:

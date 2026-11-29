@@ -1,14 +1,18 @@
-"""Evaluation tied to the claim "MiLoRA forgets less".
+"""Scores the model, with tests chosen to check the claim "MiLoRA forgets less".
 
-Metrics
-  * vqa_acc  : standard VQA accuracy (TextVQA, VQAv2)   -> target / retention accuracy
-  * anls     : ANLS (DocVQA)                            -> retention accuracy
-  * kl_to_base / ce_to_base : teacher-forced, on answer tokens of the retention
-               sets, the fine-tuned model vs. the *original* model's next-token
-               distribution. ce_to_base = H(p_base, p_ft) is the vision analogue
-               of MiLoRA Table 8 (cross-entropy against the base model's
-               predictions); kl_to_base removes the base model's own entropy.
-  * retention drop = base score - fine-tuned score (computed in the notebook).
+What we measure
+---------------
+* VQA accuracy (TextVQA, VQAv2): the standard score for these datasets.
+  An answer counts as fully right if at least 3 of the 10 human annotators gave it.
+* ANLS (DocVQA): the standard DocVQA score. Small spelling slips still get partial credit.
+* How far the answers moved from the original model (memory tests only):
+  We give both models the question and the correct answer, and compare how
+  likely each model thinks every answer word is.
+    - ce_to_base : cross-entropy against the original model's predictions.
+                   This is the same kind of number as the paper's Table 8.
+    - kl_to_base : the same, minus the part that is already there before training.
+                   0 means "no change at all". Lower means it forgot less.
+* Memory drop = original model's score - trained model's score (worked out in the notebook).
 """
 from __future__ import annotations
 
@@ -24,7 +28,7 @@ from amp import autocast
 from data import EvalCollator, TeacherForcedCollator, move
 
 # ----------------------------------------------------------------------------
-# Answer normalisation (follows the official VQA evaluation script)
+# Cleaning answers before comparing them (follows the official VQA scoring script)
 # ----------------------------------------------------------------------------
 _CONTRACTIONS = {"dont": "don't", "doesnt": "doesn't", "isnt": "isn't", "arent": "aren't",
                  "cant": "can't", "wont": "won't", "im": "i'm", "ive": "i've", "youre": "you're"}
@@ -32,10 +36,14 @@ _NUMBERS = {"none": "0", "zero": "0", "one": "1", "two": "2", "three": "3", "fou
             "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9", "ten": "10"}
 _ARTICLES = {"a", "an", "the"}
 _PUNCT = re.compile(r"[;/\[\]\"{}()=+\\_\-><@`,?!*#%^&$:~|]")
-_PERIOD = re.compile(r"(?!<=\d)(\.)(?!\d)")
+_PERIOD = re.compile(r"(?!<=\d)(\.)(?!\d)")          # full stops that are not decimal points
 
 
 def normalize(ans: str) -> str:
+    """Lower-case, drop punctuation and "a/an/the", and write numbers as digits.
+
+    So "Two dogs." and "2 dogs" count as the same answer.
+    """
     ans = ans.replace("\n", " ").replace("\t", " ").strip().lower()
     ans = _PUNCT.sub("", ans)
     ans = _PERIOD.sub("", ans)
@@ -49,7 +57,12 @@ def normalize(ans: str) -> str:
 
 
 def vqa_accuracy(pred: str, gts: list[str]) -> float:
-    """Official VQA accuracy: mean over 10 leave-one-out subsets of min(1, #match/3)."""
+    """The official VQA score for one answer, between 0 and 1.
+
+    There are 10 human answers. We leave each one out in turn, count how many of
+    the other 9 match the prediction, and give min(1, matches / 3).
+    The final score is the average over the 10 turns.
+    """
     p = normalize(pred)
     g = [normalize(x) for x in gts]
     if len(g) == 1:
@@ -62,6 +75,7 @@ def vqa_accuracy(pred: str, gts: list[str]) -> float:
 
 
 def _levenshtein(a: str, b: str) -> int:
+    """Edit distance: the fewest single-letter changes that turn a into b."""
     if len(a) < len(b):
         a, b = b, a
     prev = list(range(len(b) + 1))
@@ -74,6 +88,11 @@ def _levenshtein(a: str, b: str) -> int:
 
 
 def anls(pred: str, gts: list[str], tau: float = 0.5) -> float:
+    """The DocVQA score for one answer, between 0 and 1.
+
+    1 minus the share of letters that differ, against the closest correct answer.
+    If more than half the letters differ (tau = 0.5), the score is 0.
+    """
     p = pred.strip().lower()
     best = 0.0
     for g in gts:
@@ -85,18 +104,25 @@ def anls(pred: str, gts: list[str], tau: float = 0.5) -> float:
     return best
 
 
+# Which score each test set uses.
 METRIC = {"textvqa_val": vqa_accuracy, "vqav2_val": vqa_accuracy, "docvqa_val": anls}
 
 
 # ----------------------------------------------------------------------------
-# Generation-based accuracy
+# Letting the model answer, then scoring the answers
 # ----------------------------------------------------------------------------
 def _autocast(dev):
+    """Run in 16-bit on the GPU (see amp.py)."""
     return autocast("auto")
 
 
 @torch.no_grad()
 def generate_answers(model, processor, ds, batch_size=16, max_new_tokens=16, num_workers=2):
+    """The model's answer to every question in `ds`.
+
+    Returns a list of {"id", "pred", "answers"}. Answers are picked greedily
+    (always the most likely next word), so results are repeatable.
+    """
     model.eval()
     dev = next(model.parameters()).device
     dl = DataLoader(ds, batch_size=batch_size, shuffle=False,
@@ -106,25 +132,31 @@ def generate_answers(model, processor, ds, batch_size=16, max_new_tokens=16, num
         inputs = move(batch, dev)
         with _autocast(dev):
             out = model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False)
-        new = out[:, inputs["input_ids"].shape[1]:]
+        new = out[:, inputs["input_ids"].shape[1]:]          # keep only the newly written tokens
         preds = processor.batch_decode(new, skip_special_tokens=True)
         for i, p in zip(batch["ids"], preds):
             rows.append({"id": i, "pred": p.strip()})
-    for r, ex in zip(rows, ds):
+    for r, ex in zip(rows, ds):                              # same order as the dataset
         r["answers"] = list(ex["answers"])
     return rows
 
 
 def score(rows, metric_fn) -> float:
+    """Average score over all answers, out of 100."""
     return 100.0 * sum(metric_fn(r["pred"], r["answers"]) for r in rows) / max(len(rows), 1)
 
 
 # ----------------------------------------------------------------------------
-# Distribution shift w.r.t. the original model (vision analogue of Table 8)
+# How far the answers moved from the original model (our version of Table 8)
 # ----------------------------------------------------------------------------
 @torch.no_grad()
 def distribution_shift(model, base_model, processor, ds, batch_size=8, num_workers=2) -> dict:
-    """Teacher-forced on (prompt + majority answer); answer-token positions only."""
+    """Compare the trained model with the original model on the same answers.
+
+    Both models get the prompt plus the correct answer. At each answer token we
+    compare the two models' predicted probabilities for every possible next token.
+    Results are averaged over all answer tokens.
+    """
     model.eval()
     base_model.eval()
     dev = next(model.parameters()).device
@@ -135,15 +167,18 @@ def distribution_shift(model, base_model, processor, ds, batch_size=8, num_worke
     for batch in dl:
         inputs = move(batch, dev)
         labels = inputs.pop("labels")
-        mask = labels[:, 1:] != -100                       # predict token t+1 from t
+        # The output at position t predicts token t+1, so shift by one.
+        # mask = positions whose next token is part of the answer.
+        mask = labels[:, 1:] != -100
         with _autocast(dev):
-            lf = model(**inputs).logits[:, :-1][mask].float()
-            lb = base_model(**inputs).logits[:, :-1][mask].float()
+            lf = model(**inputs).logits[:, :-1][mask].float()       # trained model
+            lb = base_model(**inputs).logits[:, :-1][mask].float()  # original model
         logp_f = F.log_softmax(lf, -1)
         logp_b = F.log_softmax(lb, -1)
         p_b = logp_b.exp()
-        kl_sum += (p_b * (logp_b - logp_f)).sum().item()
-        ce_base_sum += -(p_b * logp_f).sum().item()
+        kl_sum += (p_b * (logp_b - logp_f)).sum().item()            # KL(original || trained)
+        ce_base_sum += -(p_b * logp_f).sum().item()                 # cross-entropy vs. original
+        # Also: how well the trained model predicts the correct answer itself.
         ce_gt_sum += F.nll_loss(logp_f, labels[:, 1:][mask], reduction="sum").item()
         n_tok += mask.sum().item()
     return {"kl_to_base": kl_sum / n_tok, "ce_to_base": ce_base_sum / n_tok,
@@ -151,12 +186,16 @@ def distribution_shift(model, base_model, processor, ds, batch_size=8, num_worke
 
 
 # ----------------------------------------------------------------------------
-# Full evaluation of one model
+# All tests for one model
 # ----------------------------------------------------------------------------
 def evaluate_model(model, processor, eval_sets: dict, cfg, out_dir: str,
                    base_model=None, retention=("vqav2_val", "docvqa_val")) -> dict:
-    """Accuracy on every eval set (+ distribution shift on retention sets if a
-    base model is given). Results are cached in <out_dir>/metrics.json."""
+    """Score the model on every test set and save the results.
+
+    If `base_model` (the original model) is given, also measure how far the
+    answers moved on the memory tests. Results go to <out_dir>/metrics.json.
+    If that file already exists, it is loaded instead of testing again.
+    """
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, "metrics.json")
     if os.path.exists(path):
@@ -167,6 +206,7 @@ def evaluate_model(model, processor, eval_sets: dict, cfg, out_dir: str,
         rows = generate_answers(model, processor, ds, cfg.eval_batch_size,
                                 cfg.max_new_tokens, cfg.num_workers)
         metrics[f"{name}/score"] = score(rows, METRIC[name])
+        # Keep every answer, for the failure examples in the report.
         with open(os.path.join(out_dir, f"preds_{name}.json"), "w") as f:
             json.dump(rows, f, indent=1)
         print(f"[eval] {name}: {metrics[f'{name}/score']:.2f}")

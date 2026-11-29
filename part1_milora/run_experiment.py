@@ -30,17 +30,22 @@ def main():
 
     cfg = Config(method=a.method, seed=a.seed, placement=a.placement, rank=a.rank,
                  out_root=a.out_root, num_workers=a.num_workers)
+    # metrics.json is written last, so if it exists this run is completely finished.
     if os.path.exists(os.path.join(cfg.run_dir, "metrics.json")):
         print("already done:", cfg.run_name)
         return
     print("GPU:", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none", "| run:", cfg.run_name)
 
+    # The data was downloaded by the notebook. Here we only read it (must_exist=True).
     processor = load_processor(cfg)
     subsets = load_subsets(cfg, must_exist=True)
     eval_sets = {k: subsets[k] for k in ["textvqa_val", "vqav2_val", "docvqa_val"]}
 
+    # 1. Train (skipped if this run's adapter was already saved).
     model = train(cfg, subsets["textvqa_train"], processor)
+    # 2. Load an untouched copy of the original model, to measure how much the answers changed.
     base_ref = load_base_model(cfg, amp_dtype(cfg.precision) or torch.float32).eval()
+    # 3. Test on all three test sets and save the scores.
     evaluate_model(model, processor, eval_sets, cfg, cfg.run_dir, base_model=base_ref)
     print("finished:", cfg.run_name)
 

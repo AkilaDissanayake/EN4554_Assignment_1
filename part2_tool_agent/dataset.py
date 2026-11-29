@@ -1,18 +1,22 @@
-"""Template-generated tool-calling dataset.
+"""Makes the training and test requests from fill-in-the-blank sentence patterns.
 
-Train and test use DISJOINT phrasing templates (as the assignment requires), and
-the test set also contains cities/products never seen in training.
+The training set and the test set use different sentence patterns, as the
+assignment asks. The test set also uses some cities and products that never
+appear in training.
 
-Every example:
-  id, split, category, user
-  expected_calls : list of {name, arguments} the agent should make (in order)
-  answer_numbers : numbers the final answer must contain (relative tol 1%)
-  answer_strings : strings the final answer must contain (case-insensitive)
-  messages       : full conversation incl. tool calls / results / final answer
-                   (used for training; kept on test for reference)
+Each example has:
+  id, split, category, user  : an id, "train" or "test", the request type, the request text
+  expected_calls : the tool calls the assistant should make, in order
+  answer_numbers : numbers the final answer must contain (within 1%)
+  answer_strings : words the final answer must contain (upper/lower case ignored)
+  messages       : the full ideal conversation: request, tool calls, tool results,
+                   final answer. The model trains on this. (Kept on test rows for reference.)
 
-Categories: weather, convert, calc, price, multi_weather (2 parallel calls),
-price_qty (sequential: get_price -> calculator), no_tool.
+Request types:
+  weather, convert, calc, price : one tool call
+  multi_weather : two weather calls at once (two cities)
+  price_qty     : two calls one after the other (get_price, then calculator)
+  no_tool       : general questions that need no tool
 """
 from __future__ import annotations
 
@@ -23,16 +27,19 @@ import random
 from agent import SYSTEM_PROMPT, assistant_tool_message, tool_message
 from tools import PRICE_DB, WEATHER_DB, run_tool
 
+# How many examples of each type to make.
 TRAIN_SIZES = {"weather": 110, "convert": 110, "calc": 110, "price": 90,
                "multi_weather": 40, "price_qty": 40, "no_tool": 100}          # 600
 TEST_SIZES = {"weather": 16, "convert": 16, "calc": 16, "price": 12,
               "multi_weather": 8, "price_qty": 8, "no_tool": 24}              # 100
 
+# Only used in the test set, to check the model copes with new names.
 HELDOUT_CITIES = ["jaffna", "bangkok", "moscow", "chennai"]
 HELDOUT_PRODUCTS = ["zenith monitor stand", "cobalt notebook", "aurora phone case"]
 
 # ----------------------------------------------------------------------------
-# Phrasing templates (train / test disjoint)
+# Sentence patterns. Train and test never share a pattern.
+# A pattern written as (text, "fahrenheit") also asks for that temperature unit.
 # ----------------------------------------------------------------------------
 T = {
     "weather": {
@@ -64,7 +71,7 @@ T = {
     },
 }
 
-# calc: (template, expression builder)
+# Arithmetic: (sentence pattern, the matching calculator expression)
 CALC_TRAIN = [
     ("What is {a} times {b}?", "{a} * {b}"),
     ("Calculate {a} plus {b} minus {c}.", "{a} + {b} - {c}"),
@@ -80,14 +87,17 @@ CALC_TEST = [
     ("Find the root of {sq} (square root) for me.", "sqrt({sq})"),
 ]
 
+# (from unit, to unit) pairs used in conversion requests.
 UNIT_PAIRS = [("km", "mile"), ("mile", "km"), ("kg", "lb"), ("lb", "kg"), ("celsius", "fahrenheit"),
               ("fahrenheit", "celsius"), ("l", "gallon"), ("gallon", "l"), ("m", "ft"), ("ft", "m"),
               ("g", "oz"), ("inch", "cm")]
+# How each unit is written in the request text.
 UNIT_WORDS = {"km": "kilometers", "mile": "miles", "kg": "kilograms", "lb": "pounds", "celsius": "degrees Celsius",
               "fahrenheit": "degrees Fahrenheit", "l": "liters", "gallon": "gallons", "m": "meters", "ft": "feet",
               "g": "grams", "oz": "ounces", "inch": "inches", "cm": "centimeters"}
 
-# no-tool: (question, answer, required strings)
+# No-tool questions: (question, ideal answer, words a correct answer must contain).
+# An empty word list means any non-empty answer counts as correct.
 NO_TOOL_TRAIN = [
     ("What is the capital of Japan?", "The capital of Japan is Tokyo.", ["tokyo"]),
     ("Who wrote Romeo and Juliet?", "Romeo and Juliet was written by William Shakespeare.", ["shakespeare"]),
@@ -145,19 +155,26 @@ NO_TOOL_TEST = [
 ]
 
 # ----------------------------------------------------------------------------
-# Final-answer templates (training targets)
+# Building single examples
 # ----------------------------------------------------------------------------
 def fmt(x: float) -> str:
+    """Write a number neatly: 3.0 -> "3", 12.5 -> "12.5", 3.14159 -> "3.14"."""
     if abs(x - round(x)) < 1e-9:
         return str(int(round(x)))
     return f"{x:.2f}".rstrip("0").rstrip(".")
 
 
 def title(s: str) -> str:
+    """Capitalise each word: "new york" -> "New York"."""
     return " ".join(w.capitalize() for w in s.split())
 
 
 def _example(ex_id, split, category, user, calls_and_results, final, numbers, strings):
+    """Put one example together, including its ideal conversation.
+
+    calls_and_results is a list of steps. Each step is a list of (call, result)
+    pairs that the assistant makes at the same time.
+    """
     msgs = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
     expected = []
     for step in calls_and_results:            # each step = list of (call, result) made in parallel
@@ -172,15 +189,18 @@ def _example(ex_id, split, category, user, calls_and_results, final, numbers, st
 
 
 def _call(name, **args):
+    """Make a tool call and run the real tool, so the example holds the true result."""
     c = {"name": name, "arguments": args}
     return c, run_tool(name, args)
 
 
 def _pick(rng, pool):
+    """Pick a random pattern. Returns (text, unit), where unit is None unless the pattern asks for one."""
     t = rng.choice(pool)
     return (t, None) if isinstance(t, str) else t
 
 
+# One function per request type. Each makes one random example.
 def gen_weather(rng, split, i, cities):
     tpl, unit = _pick(rng, T["weather"][split])
     city = rng.choice(cities)
@@ -255,6 +275,7 @@ def gen_no_tool(rng, split, i):
 
 
 def build(seed: int = 0):
+    """Make the whole training set and test set. The same seed always gives the same data."""
     rng = random.Random(seed)
     all_cities, all_products = list(WEATHER_DB), list(PRICE_DB)
     train_cities = [c for c in all_cities if c not in HELDOUT_CITIES]
@@ -280,6 +301,7 @@ def build(seed: int = 0):
 
 
 def save_jsonl(rows, path):
+    """Save examples to a file, one JSON object per line."""
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "w") as f:
         for r in rows:
@@ -287,6 +309,7 @@ def save_jsonl(rows, path):
 
 
 def load_jsonl(path):
+    """Read examples saved with save_jsonl()."""
     with open(path) as f:
         return [json.loads(l) for l in f]
 

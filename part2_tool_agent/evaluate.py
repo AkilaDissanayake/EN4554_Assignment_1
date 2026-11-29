@@ -1,16 +1,22 @@
-"""Scoring for the agent (assignment Part 2, Step 3) and failure analysis (Step 4).
+"""Scoring the assistant (assignment Part 2, Step 3) and sorting its mistakes (Step 4).
 
-Metrics
-  call_validity : (tool-needing requests) the first output parses as a tool call
-  call_accuracy : (tool-needing requests) the episode's calls = expected calls
-                  (right tools, right arguments; order-insensitive)
-  abstention    : (no-tool requests) the model answers without calling a tool
-  task_success  : (all requests) the final answer is correct end to end
-                  (contains the expected numbers within 1% / expected strings)
+The four scores
+---------------
+  call_validity : is the first tool call written in the right format?
+                  (counted on requests that need a tool)
+  call_accuracy : did it make exactly the expected calls, with the right inputs?
+                  The order of the calls does not matter.
+                  (counted on requests that need a tool)
+  abstention    : did it answer directly, without calling a tool?
+                  (counted on requests that need no tool)
+  task_success  : is the final answer correct? It must contain the expected
+                  numbers (within 1%) or the expected words.
+                  (counted on all requests)
 
-Failure category (first problem found, "ok" if none):
+Mistake labels (the first problem found; "ok" if there is none)
+---------------------------------------------------------------
   needs a tool : no_call, wrong_format, wrong_tool, wrong_argument, max_steps, ignored_result
-  no tool      : unnecessary_call, wrong_answer
+  needs none   : unnecessary_call, wrong_answer
 """
 from __future__ import annotations
 
@@ -22,10 +28,12 @@ from collections import Counter
 
 from tools import norm_unit, safe_eval
 
+# Finds numbers in text, such as "-3", "1,250" or "49.99".
 _NUM_RE = re.compile(r"-?\d[\d,]*\.?\d*")
 
 
 def _close(a, b, rel=0.01, abs_tol=0.011):
+    """True if a and b are the same number, allowing a small difference (1% by default)."""
     try:
         a, b = float(a), float(b)
     except (TypeError, ValueError):
@@ -34,19 +42,27 @@ def _close(a, b, rel=0.01, abs_tol=0.011):
 
 
 def _clean(s):
+    """Lower-case and drop a leading "the ", so "The Atlas Backpack" matches "atlas backpack"."""
     s = str(s).strip().lower()
     return s[4:] if s.startswith("the ") else s
 
 
 def args_match(name: str, got: dict, exp: dict) -> bool:
+    """Are the model's tool inputs (`got`) the same as the expected ones (`exp`)?
+
+    Each tool has its own sensible rule. For example, the calculator accepts any
+    expression with the same result, so "3*4" matches "4 * 3".
+    """
     try:
         if name == "calculator":
             return _close(safe_eval(got.get("expression", "")), safe_eval(exp["expression"]), rel=1e-4)
         if name == "convert_units":
+            # Unit names are compared after cleaning, so "miles" matches "mile".
             return (_close(got.get("value"), exp["value"], rel=1e-6)
                     and norm_unit(got.get("from_unit", "")) == norm_unit(exp["from_unit"])
                     and norm_unit(got.get("to_unit", "")) == norm_unit(exp["to_unit"]))
         if name == "get_weather":
+            # A missing unit means celsius (the tool's default).
             return (_clean(got.get("city", "")) == _clean(exp["city"])
                     and norm_unit(got.get("unit") or "celsius") == norm_unit(exp.get("unit", "celsius")))
         if name == "get_price":
@@ -57,7 +73,13 @@ def args_match(name: str, got: dict, exp: dict) -> bool:
 
 
 def calls_match(made: list, expected: list):
-    """Returns (names_ok, all_ok). Greedy order-insensitive matching."""
+    """Compare the calls the model made with the expected calls.
+
+    Returns two answers:
+      names_ok : the right tools, the right number of times
+      all_ok   : also the right inputs for every call
+    Order does not matter: each expected call is matched with any unused call that fits.
+    """
     if Counter(c["name"] for c in made) != Counter(c["name"] for c in expected):
         return False, False
     left = list(made)
@@ -70,6 +92,11 @@ def calls_match(made: list, expected: list):
 
 
 def answer_ok(final: str | None, numbers: list, strings: list) -> bool:
+    """Is the final answer correct?
+
+    It must contain every expected number (within 1%) and every expected word.
+    An expected word may list alternatives with "|", e.g. "red|blue|yellow".
+    """
     if not final:
         return False
     text = final.lower()
@@ -84,9 +111,14 @@ def answer_ok(final: str | None, numbers: list, strings: list) -> bool:
 
 
 def score_trace(row: dict, trace: dict) -> dict:
+    """Score one finished conversation and give it a mistake label.
+
+    `row` is the test example (with the expected calls and answer).
+    `trace` is the record returned by Agent.run().
+    """
     steps = trace["steps"]
-    made = [c for s in steps for c in s["calls"]]
-    first = steps[0]["status"] if steps else "none"
+    made = [c for s in steps for c in s["calls"]]            # every call, from every step
+    first = steps[0]["status"] if steps else "none"          # what the model did first
     any_invalid = any(s["status"] == "invalid" for s in steps)
     needs_tool = len(row["expected_calls"]) > 0
     ans = answer_ok(trace["final"], row["answer_numbers"], row["answer_strings"])
@@ -97,26 +129,27 @@ def score_trace(row: dict, trace: dict) -> dict:
         names_ok, all_ok = calls_match(made, row["expected_calls"])
         rec["call_validity"] = first == "valid"
         rec["call_accuracy"] = all_ok and not any_invalid
+        # The checks run in order, and the first problem found becomes the label.
         if first == "none":
-            fail = "no_call"
+            fail = "no_call"              # answered without using a tool
         elif any_invalid:
-            fail = "wrong_format"
+            fail = "wrong_format"         # a tool call was written wrongly
         elif not names_ok:
-            fail = "wrong_tool"
+            fail = "wrong_tool"           # wrong tool, or wrong number of calls
         elif not all_ok:
-            fail = "wrong_argument"
+            fail = "wrong_argument"       # right tool, wrong inputs
         elif trace["hit_max_steps"]:
-            fail = "max_steps"
+            fail = "max_steps"            # never gave a final answer
         elif not ans:
-            fail = "ignored_result"
+            fail = "ignored_result"       # calls were right, but the final answer was wrong
         else:
             fail = "ok"
     else:
         rec["abstention"] = first == "none"
         if first != "none":
-            fail = "unnecessary_call"
+            fail = "unnecessary_call"     # used a tool when none was needed
         elif not ans or not (trace["final"] or "").strip():
-            fail = "wrong_answer"
+            fail = "wrong_answer"         # no tool, but the answer was wrong or empty
         else:
             fail = "ok"
     rec["failure"] = fail
@@ -124,6 +157,10 @@ def score_trace(row: dict, trace: dict) -> dict:
 
 
 def run_eval(agent, test_rows, out_path=None, verbose_every=20):
+    """Run the assistant on every test request and score each one.
+
+    If `out_path` is given, all results (including full conversations) are saved there.
+    """
     recs = []
     for i, row in enumerate(test_rows):
         trace = agent.run(row["user"])
@@ -140,6 +177,7 @@ def run_eval(agent, test_rows, out_path=None, verbose_every=20):
 
 
 def summarize(recs) -> dict:
+    """The four scores as percentages, plus how many requests each was counted on."""
     tool = [r for r in recs if r["needs_tool"]]
     no_tool = [r for r in recs if not r["needs_tool"]]
     pct = lambda xs, k: 100.0 * sum(x[k] for x in xs) / max(len(xs), 1)
@@ -149,16 +187,18 @@ def summarize(recs) -> dict:
 
 
 def per_category(recs):
+    """The scores split by type of request (weather, calculator, no tool, ...), in %."""
     import pandas as pd
     df = pd.DataFrame([{k: r.get(k) for k in ["category", "task_success", "call_accuracy", "abstention"]} for r in recs])
     return (df.groupby("category").mean(numeric_only=True) * 100).round(1)
 
 
 def failure_table(base_recs, lora_recs):
-    """Counts per failure category + fixed / not fixed / introduced by LoRA."""
+    """For each mistake label: how often it happened before and after LoRA,
+    and how many LoRA fixed, did not fix, or newly caused."""
     import pandas as pd
-    b = {r["id"]: r["failure"] for r in base_recs}
-    l = {r["id"]: r["failure"] for r in lora_recs}
+    b = {r["id"]: r["failure"] for r in base_recs}     # label per request, before
+    l = {r["id"]: r["failure"] for r in lora_recs}     # label per request, after
     cats = sorted((set(b.values()) | set(l.values())) - {"ok"})
     rows = []
     for c in cats:
@@ -172,6 +212,7 @@ def failure_table(base_recs, lora_recs):
 
 
 def show_failures(recs, n=10):
+    """Print the first n failed requests: what was expected and what the model did."""
     fails = [r for r in recs if r["failure"] != "ok"]
     for r in fails[:n]:
         print(f"--- [{r['failure']}] ({r['category']}) {r['user']}")
