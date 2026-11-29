@@ -34,11 +34,11 @@ This forces the model to call the tool, because it cannot know the answer.
 md(r"""
 ## 0. Setup
 
-Run this notebook on a RunPod GPU pod. See the main README for how to start one.
-
-This cell sets the folders:
+This cell sets the folders and hides harmless messages.
 - Results go to `part2_tool_agent/results/`.
-- The downloaded model goes to `.hf_cache/` in the repo.
+- Downloaded models go to RunPod's download folder on the volume disk (usually `/workspace/.cache/huggingface`).
+- The RunPod disk does not allow changing file permissions, so some tools print warnings about it.
+  These warnings are harmless, so this cell hides them.
 """)
 
 code(r"""
@@ -50,14 +50,22 @@ os.environ.setdefault("HF_HOME", os.path.join(REPO_DIR, ".hf_cache"))
 sys.path.insert(0, CODE_DIR)
 sys.path.insert(0, REPO_DIR)                       # for parallel.py
 os.makedirs(OUT_ROOT, exist_ok=True)
-print("code   :", CODE_DIR)
-print("results:", OUT_ROOT)
+
+from parallel import quiet
+quiet()                                            # hide harmless warnings (see parallel.py)
+
+print("code     :", CODE_DIR)
+print("results  :", OUT_ROOT)
+print("downloads:", os.environ["HF_HOME"])
 """)
 
-md("Install the Python packages. You only need to do this once per pod.")
+md(r"""
+Install the Python packages. You only need to do this once per pod.
+If the output says "you may need to restart the kernel", choose **Kernel → Restart Kernel**, then run all cells again.
+""")
 
 code(r"""
-%pip install -q -r ../requirements.txt
+%pip install -q --no-cache-dir --root-user-action=ignore -r ../requirements.txt
 """)
 
 code(r"""
@@ -67,12 +75,17 @@ from tools import run_tool
 from agent import Agent, parse_tool_calls
 import dataset
 from train import set_seed
-from evaluate import summarize, per_category, failure_table, show_failures
-from parallel import run_jobs, python_job
+from evaluate import summarize, per_category, failure_table, failures_frame
+from parallel import run_jobs, python_job, report
+
+# Show long text in tables without cutting it off too early.
+pd.set_option("display.max_colwidth", 120)
+pd.set_option("display.width", 200)
 
 SEED = 42
 set_seed(SEED)
-print("GPU:", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none - this will be very slow")
+print("GPU :", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none - this will be very slow")
+print("Seed:", SEED)
 """)
 
 md(r"""
@@ -82,11 +95,16 @@ Each line calls one tool directly. The last line checks that we can read a tool 
 """)
 
 code(r"""
-print(run_tool("calculator", {"expression": "(12.5 * 4) / 3"}))
-print(run_tool("convert_units", {"value": 10, "from_unit": "km", "to_unit": "miles"}))
-print(run_tool("get_weather", {"city": "Colombo"}))
-print(run_tool("get_price", {"product": "Zorblax Headphones"}))
-print(parse_tool_calls('<tool_call>\n{"name": "get_weather", "arguments": {"city": "Paris"}}\n</tool_call>'))
+checks = [
+    ("calculator",    {"expression": "(12.5 * 4) / 3"}),
+    ("convert_units", {"value": 10, "from_unit": "km", "to_unit": "miles"}),
+    ("get_weather",   {"city": "Colombo"}),
+    ("get_price",     {"product": "Zorblax Headphones"}),
+]
+display(pd.DataFrame([{"tool": n, "inputs": json.dumps(a), "result": json.dumps(run_tool(n, a))} for n, a in checks]))
+
+calls, status = parse_tool_calls('<tool_call>\n{"name": "get_weather", "arguments": {"city": "Paris"}}\n</tool_call>')
+print("Reading a model's tool call:", status, calls)
 """)
 
 md(r"""
@@ -115,10 +133,17 @@ code(r"""
 train_rows, test_rows = dataset.build(seed=0)
 dataset.save_jsonl(train_rows, f"{OUT_ROOT}/data/train.jsonl")
 dataset.save_jsonl(test_rows, f"{OUT_ROOT}/data/test.jsonl")
-print("train", len(train_rows), dict(Counter(r["category"] for r in train_rows)))
-print("test ", len(test_rows), dict(Counter(r["category"] for r in test_rows)))
-for r in test_rows[:5]:
-    print("-", r["category"], "|", r["user"], "->", r["expected_calls"])
+counts = pd.DataFrame({"train": Counter(r["category"] for r in train_rows),
+                       "test": Counter(r["category"] for r in test_rows)})
+counts.loc["total"] = counts.sum()
+print("Number of examples of each type:")
+display(counts)
+
+print("Five test requests and the tool calls we expect:")
+display(pd.DataFrame([{"type": r["category"], "request": r["user"],
+                       "expected calls": "; ".join(f"{c['name']}({json.dumps(c['arguments'])})"
+                                                   for c in r["expected_calls"]) or "(no tool)"}
+                      for r in test_rows[:5]]))
 """)
 
 md(r"""
@@ -136,11 +161,8 @@ It does not learn from the user's words or the tool results.
 
 **Settings.** Rank 16, learning rate 0.0002, 2 passes over the data, batch size 8.
 
-On an A40 both jobs finish in about 10 to 15 minutes.
-The box below updates every 20 seconds. Full output is saved in `results/logs/`.
-If the pod stops, run the cell again. Finished jobs are skipped.
+Both jobs take about 10 to 15 minutes on an A40. Full output of each job is saved in `results/logs/`.
 
-You can also run Part 1 at the same time. Both parts fit on an A40 together.
 """)
 
 code(r"""
@@ -148,7 +170,7 @@ jobs = [python_job(stage, "run_part2.py", {"stage": stage, "out_root": OUT_ROOT,
                    cwd=CODE_DIR, done_file=f"{OUT_ROOT}/eval_{stage}.json")
         for stage in ["baseline", "lora"]]
 status = run_jobs(jobs, max_parallel=2, log_dir=f"{OUT_ROOT}/logs")
-print(status)
+report(status)          # stops here with a clear message if a job failed
 
 base_recs = json.load(open(f"{OUT_ROOT}/eval_baseline.json"))
 lora_recs = json.load(open(f"{OUT_ROOT}/eval_lora.json"))
@@ -169,11 +191,15 @@ We measure four things. All are percentages, and higher is better.
 
 code(r"""
 table = pd.DataFrame({"before (baseline)": summarize(base_recs), "after (LoRA)": summarize(lora_recs)}).T
-display(table[["call_validity", "call_accuracy", "abstention", "task_success"]].round(1))
+scores = table[["call_validity", "call_accuracy", "abstention", "task_success"]].astype(float)
+scores.loc["change"] = scores.loc["after (LoRA)"] - scores.loc["before (baseline)"]
+display(scores.round(1))
+print(f"Counted on: {int(table['n_tool'].iloc[0])} requests that need a tool, "
+      f"{int(table['n_no_tool'].iloc[0])} that need none, {int(table['n'].iloc[0])} in total.")
 table.to_csv(f"{OUT_ROOT}/summary.csv")
 """)
 
-md("The same scores, split by type of request.")
+md("The same scores, split by type of request. A blank cell means that score does not apply to that type. `n` is the number of test requests.")
 
 code(r"""
 display(pd.concat({"before": per_category(base_recs), "after": per_category(lora_recs)}, axis=1))
@@ -202,30 +228,16 @@ code(r"""
 display(failure_table(base_recs, lora_recs))
 """)
 
-md("At least 10 failures from the original model:")
+md("Failures of the original model (first 12):")
 
 code(r"""
-show_failures(base_recs, n=12)
+display(failures_frame(base_recs, n=12))
 """)
 
-md("At least 10 failures from the fine-tuned model (or all of them, if there are fewer):")
+md("Failures of the fine-tuned model (first 12, or all of them if there are fewer):")
 
 code(r"""
-show_failures(lora_recs, n=12)
-""")
-
-md(r"""
-## 6. Notes for the write-up (1 page at most)
-
-**What to include.**
-- Model, tools, number of examples, LoRA settings and seed (42).
-- The before vs. after table from section 4.
-- The failure table from section 5.
-
-**Question to discuss: could a better prompt alone have been enough?**
-- Format mistakes might be fixed with a few examples in the prompt.
-- Decision mistakes (when to use a tool, which inputs to give) usually need fine-tuning.
-- To check, you can rerun the original model with 2 or 3 examples added to its instructions.
+display(failures_frame(lora_recs, n=12))
 """)
 
 nb = {"cells": CELLS, "metadata": {

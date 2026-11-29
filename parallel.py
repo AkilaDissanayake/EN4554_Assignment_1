@@ -13,6 +13,30 @@ import subprocess
 import sys
 import time
 
+# Settings that hide harmless messages, so the logs only show real progress and errors.
+# - The RunPod disk does not allow changing file permissions, so Hugging Face prints a
+#   "Could not set the permissions" warning for every downloaded file. It is harmless.
+# - Download progress bars would fill the log files with thousands of lines.
+QUIET_ENV = {
+    "PYTHONUNBUFFERED": "1",                 # write messages to the log straight away
+    "PYTHONWARNINGS": "ignore",              # hide Python library warnings
+    "TOKENIZERS_PARALLELISM": "false",       # hide a tokenizer warning about forking
+    "TRANSFORMERS_VERBOSITY": "error",       # transformers: errors only
+    "HF_HUB_VERBOSITY": "error",             # Hugging Face downloads: errors only
+    "DATASETS_VERBOSITY": "error",           # datasets library: errors only
+    "HF_HUB_DISABLE_PROGRESS_BARS": "1",     # no download progress bars
+    "HF_DATASETS_DISABLE_PROGRESS_BARS": "1",
+    "PIP_NO_CACHE_DIR": "1",                 # the pip cache folder is not writable on RunPod
+}
+
+
+def quiet():
+    """Apply QUIET_ENV to this Python process too (call it at the top of a notebook)."""
+    import warnings
+    for k, v in QUIET_ENV.items():
+        os.environ.setdefault(k, v)
+    warnings.filterwarnings("ignore")
+
 
 def _last_line(path: str, n_bytes: int = 4000) -> str:
     """The latest message in a log file, shortened to fit on one line."""
@@ -55,8 +79,8 @@ def run_jobs(jobs: list[dict], max_parallel: int = 4, log_dir: str = "logs", pol
     Returns {name: "done" | "skipped" | "failed (code N)"}.
     """
     os.makedirs(log_dir, exist_ok=True)
-    # PYTHONUNBUFFERED makes each job write its messages to the log straight away.
-    env = {**os.environ, "PYTHONUNBUFFERED": "1", "TOKENIZERS_PARALLELISM": "false"}
+    # Every job gets the quiet settings (see QUIET_ENV at the top of this file).
+    env = {**os.environ, **QUIET_ENV}
     status, queue, running = {}, [], {}
     # Jobs whose done_file exists already finished in an earlier session.
     for j in jobs:
@@ -91,6 +115,18 @@ def run_jobs(jobs: list[dict], max_parallel: int = 4, log_dir: str = "logs", pol
         if running:
             time.sleep(poll_s)
     return status
+
+
+def report(status: dict):
+    """Print a short summary of all jobs. Stops with a clear error if any job failed."""
+    failed = {k: v for k, v in status.items() if v.startswith("failed")}
+    done = sum(v == "done" for v in status.values())
+    skipped = sum(v == "skipped" for v in status.values())
+    print(f"Jobs: {done} finished now, {skipped} already done earlier, {len(failed)} failed.")
+    if failed:
+        lines = "\n".join(f"  - {k}: {v}" for k, v in failed.items())
+        raise RuntimeError(f"{len(failed)} job(s) failed. Open the log files to see why:\n{lines}")
+    print("All jobs finished successfully.")
 
 
 def python_job(name: str, script: str, args: dict, cwd: str, done_file: str | None = None) -> dict:

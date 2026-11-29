@@ -7,6 +7,7 @@ or fp16 with "loss scaling" on older GPUs such as a T4.
 """
 from __future__ import annotations
 
+import copy
 import json
 import math
 import os
@@ -60,10 +61,14 @@ def load_base_model(cfg, dtype=torch.float32):
     return model.to(device())
 
 
-def build_model(cfg):
-    """The original model (32-bit) plus adapters, started the way cfg.method says."""
+def build_model(cfg, base=None):
+    """The original model (32-bit) plus adapters, started the way cfg.method says.
+
+    If `base` (an already loaded original model) is given, a copy of it is used
+    instead of loading from disk again. Loading from RunPod's network disk is slow.
+    """
     set_seed(cfg.seed)                      # normal LoRA's random start depends on the seed
-    model = load_base_model(cfg, torch.float32)
+    model = copy.deepcopy(base) if base is not None else load_base_model(cfg, torch.float32)
     model = build_peft_model(model, cfg)
     return model
 
@@ -148,7 +153,7 @@ def train(cfg, train_ds, processor, log_every: int = 10):
 
 
 @torch.no_grad()
-def check_identity_at_init(cfg, processor, example) -> float:
+def check_identity_at_init(cfg, processor, example, base=None) -> float:
     """Check that adding the adapter does not change the model before training.
 
     Runs one example through the original model and through the model with fresh
@@ -156,15 +161,22 @@ def check_identity_at_init(cfg, processor, example) -> float:
     - Normal LoRA: exactly 0, because B starts at zero.
     - PiSSA / MiLoRA / random: about 0.0001 or less (tiny rounding differences),
       because frozen weight + adapter = original weight.
+
+    Pass `base` (the original model in 32-bit) to avoid loading it from disk again.
     """
     from data import EvalCollator, move
     dev = device()
-    base = load_base_model(cfg, torch.float32).eval()
-    adapted = build_model(cfg).eval()       # eval mode switches dropout off
+    own_base = base is None
+    if own_base:
+        base = load_base_model(cfg, torch.float32)
+    base.eval()
+    adapted = build_model(cfg, base=base).eval()   # eval mode switches dropout off
     batch = move(EvalCollator(processor)([example]), dev)
     a = base(**batch).logits
     b = adapted(**batch).logits
     diff = (a - b).abs().max().item()
-    del base, adapted
+    del adapted
+    if own_base:
+        del base
     torch.cuda.empty_cache()
     return diff

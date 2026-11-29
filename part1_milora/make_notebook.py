@@ -48,12 +48,11 @@ Lower is better. The paper only tested this on text.
 md(r"""
 ## 0. Setup
 
-Run this notebook on a RunPod GPU pod. See the main README for how to start one.
-
-This cell sets the folders:
+This cell sets the folders and hides harmless messages.
 - Results go to `part1_milora/results/`.
-- Downloaded models and data go to `.hf_cache/` in the repo.
-- Both folders are on the pod's disk, so they stay there if you stop the pod.
+- Downloaded models go to RunPod's download folder on the volume disk (usually `/workspace/.cache/huggingface`).
+- The RunPod disk does not allow changing file permissions, so some tools print warnings about it.
+  These warnings are harmless, so this cell hides them.
 """)
 
 code(r"""
@@ -65,15 +64,22 @@ os.environ.setdefault("HF_HOME", os.path.join(REPO_DIR, ".hf_cache"))
 sys.path.insert(0, CODE_DIR)
 sys.path.insert(0, REPO_DIR)                       # for parallel.py
 os.makedirs(OUT_ROOT, exist_ok=True)
-print("code   :", CODE_DIR)
-print("results:", OUT_ROOT)
-print("cache  :", os.environ["HF_HOME"])
+
+from parallel import quiet
+quiet()                                            # hide harmless warnings (see parallel.py)
+
+print("code     :", CODE_DIR)
+print("results  :", OUT_ROOT)
+print("downloads:", os.environ["HF_HOME"])
 """)
 
-md("Install the Python packages. You only need to do this once per pod.")
+md(r"""
+Install the Python packages. You only need to do this once per pod.
+If the output says "you may need to restart the kernel", choose **Kernel → Restart Kernel**, then run all cells again.
+""")
 
 code(r"""
-%pip install -q -r ../requirements.txt
+%pip install -q --no-cache-dir --root-user-action=ignore -r ../requirements.txt
 """)
 
 md(r"""
@@ -95,11 +101,9 @@ from evaluate import evaluate_model
 from milora import init_svd_adapters, summarize_init
 from amp import amp_dtype
 import analysis
-from parallel import run_jobs, python_job
+from parallel import run_jobs, python_job, report
 
-print("torch", torch.__version__, "| transformers", transformers.__version__, "| peft", peft.__version__)
-print("GPU:", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none - this will be very slow")
-print("16-bit format:", amp_dtype())
+pd.set_option("display.width", 200)
 
 METHODS = ["lora", "pissa", "milora", "random"]
 SEEDS = [0, 1, 2]
@@ -108,13 +112,24 @@ PARALLEL = 4
 RUN_BONUS = True
 # CPU cores for loading images, shared between the parallel runs
 WORKERS = max(1, (os.cpu_count() or 4) // PARALLEL - 1)
-print("CPU cores:", os.cpu_count(), "| image loaders per run:", WORKERS)
 
 def free():
     gc.collect(); torch.cuda.empty_cache()
 
 base_cfg = Config(out_root=OUT_ROOT, rank=RANK)
 processor = load_processor(base_cfg)
+
+display(pd.Series({
+    "GPU": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none (very slow)",
+    "16-bit format": str(amp_dtype()).replace("torch.", ""),
+    "torch / transformers / peft": f"{torch.__version__} / {transformers.__version__} / {peft.__version__}",
+    "methods": ", ".join(METHODS),
+    "seeds": ", ".join(map(str, SEEDS)),
+    "rank": RANK,
+    "runs at once": PARALLEL,
+    "CPU cores (image loaders per run)": f"{os.cpu_count()} ({WORKERS})",
+    "bonus runs": RUN_BONUS,
+}, name="setting").to_frame())
 """)
 
 md(r"""
@@ -141,9 +156,13 @@ code(r"""
 subsets = load_subsets(base_cfg)
 train_ds = subsets["textvqa_train"]
 eval_sets = {k: subsets[k] for k in ["textvqa_val", "vqav2_val", "docvqa_val"]}
+display(pd.DataFrame([{"dataset": k, "examples": len(v)} for k, v in subsets.items()]).set_index("dataset"))
+
 ex = train_ds[0]
+print("One training example:")
 display(ex["image"].resize((256, int(256 * ex["image"].height / ex["image"].width))))
-print(ex["question"], "->", ex["answers"][:5])
+print("Question:", ex["question"])
+print("Answers :", ", ".join(ex["answers"][:5]))
 """)
 
 md(r"""
@@ -158,19 +177,26 @@ The numbers below should be close to zero (around 0.0001 or smaller).
 """)
 
 code(r"""
+import copy
+from peft import LoraConfig, get_peft_model
+base32 = load_base_model(base_cfg)            # load once from disk, then copy in memory (much faster)
+rows = []
 for m in METHODS:
     cfg = Config(out_root=OUT_ROOT, rank=RANK, method=m)
-    diff = check_identity_at_init(cfg, processor, eval_sets["textvqa_val"][0])
-    print(f"{m:7s} biggest change in output before training = {diff:.2e}")
+    diff = check_identity_at_init(cfg, processor, eval_sets["textvqa_val"][0], base=base32)
     free()
-
-from peft import LoraConfig, get_peft_model
-for m in ["pissa", "milora", "random"]:
-    tmp = load_base_model(base_cfg)
-    tmp = get_peft_model(tmp, LoraConfig(r=RANK, lora_alpha=RANK, target_modules=base_cfg.target_modules))
-    s = summarize_init(init_svd_adapters(tmp, m))
-    print(f"{m:7s} share of each weight given to the adapter: {100 * s['mean_energy_frac']:.4f}%")
-    del tmp; free()
+    share = float("nan")                      # normal LoRA starts at zero, so it has no share
+    if m != "lora":
+        tmp = get_peft_model(copy.deepcopy(base32),
+                             LoraConfig(r=RANK, lora_alpha=RANK, target_modules=base_cfg.target_modules))
+        share = 100 * summarize_init(init_svd_adapters(tmp, m))["mean_energy_frac"]
+        del tmp; free()
+    rows.append({"method": m,
+                 "check 1: biggest output change before training": f"{diff:.1e}",
+                 "check 1 passed": diff < 1e-2,
+                 "check 2: share of each weight in the adapter (%)": share})
+del base32; free()
+display(pd.DataFrame(rows).set_index("method"))
 """)
 
 md(r"""
@@ -184,7 +210,7 @@ code(r"""
 base_model = load_base_model(base_cfg).eval()
 base_metrics = evaluate_model(base_model, processor, eval_sets, base_cfg, os.path.join(OUT_ROOT, "base"))
 del base_model; free()          # give the GPU back to the training runs
-base_metrics
+display(pd.DataFrame({"original model score": base_metrics}).round(2))
 """)
 
 md(r"""
@@ -198,14 +224,9 @@ After training we measure three things:
 - **VQAv2 and DocVQA scores.** How much did it forget?
 - **Change from the original model.** How different are its answers now? (This matches Table 8 in the paper.)
 
-**Running in parallel.** Each run is a separate program.
-`PARALLEL` runs share the GPU at the same time, and the rest wait their turn.
-The box below updates every 20 seconds. It shows each run's latest message and how much GPU memory is in use.
-
-- 4 methods × 3 seeds = 12 runs, plus 3 bonus runs.
-- On an A40 this takes about 45 to 75 minutes in total.
-- Each run's full output is saved in `results/logs/`.
-- If the pod stops, run the cell again. Finished runs are skipped.
+There are 4 methods × 3 seeds = 12 runs, plus 3 bonus runs.
+They run `PARALLEL` at a time on one GPU, each as a separate program.
+Each run's full output is saved in `results/logs/`.
 """)
 
 code(r"""
@@ -221,12 +242,7 @@ for m, s, place in plan:
                            cwd=CODE_DIR, done_file=os.path.join(cfg.run_dir, "metrics.json")))
 
 status = run_jobs(jobs, max_parallel=PARALLEL, log_dir=os.path.join(OUT_ROOT, "logs"))
-failed = {k: v for k, v in status.items() if v.startswith("failed")}
-print("\nAll runs finished." if not failed else f"\n{len(failed)} run(s) failed: {failed}")
-""")
-
-md(r"""
-**If GPU memory runs out** (the log shows "CUDA out of memory"), set `PARALLEL = 3` in the settings cell and run this cell again.
+report(status)          # stops here with a clear message if a run failed
 """)
 
 md(r"""
@@ -356,25 +372,6 @@ Rows marked `vision` trained the image part, and rows marked `text` trained the 
 code(r"""
 df, base = analysis.collect_results(OUT_ROOT)
 display(analysis.summary_table(df, cols))
-""")
-
-md(r"""
-## 8. Notes for the report
-
-**Settings to report.**
-- Seeds used.
-- Number of examples in each dataset.
-- Rank 16, learning rate 0.0002, 1 pass over the data, batch size 16.
-- Image size: longest side 1024 pixels.
-- GPU type and total GPU hours.
-
-**Points to mention.**
-- SmolVLM may have seen these datasets before. That is fine: we measure the change from the original model.
-- With one seed, a difference under about 1 point may just be chance.
-
-**The hypothesis is wrong if either of these happens:**
-- MiLoRA does not forget less than LoRA.
-- MiLoRA forgets less only because it also learned less TextVQA.
 """)
 
 nb = {"cells": CELLS, "metadata": {

@@ -187,10 +187,19 @@ def summarize(recs) -> dict:
 
 
 def per_category(recs):
-    """The scores split by type of request (weather, calculator, no tool, ...), in %."""
+    """The scores split by type of request (weather, calculator, no tool, ...), in %.
+
+    A score that does not apply to a type (e.g. abstention for weather requests) is left blank.
+    """
     import pandas as pd
-    df = pd.DataFrame([{k: r.get(k) for k in ["category", "task_success", "call_accuracy", "abstention"]} for r in recs])
-    return (df.groupby("category").mean(numeric_only=True) * 100).round(1)
+    cols = ["task_success", "call_accuracy", "abstention"]
+    # Turn True/False into 1.0/0.0 and "does not apply" into NaN (blank), so averages work.
+    df = pd.DataFrame([{"category": r["category"],
+                        **{k: (float(r[k]) if r.get(k) is not None else float("nan")) for k in cols}}
+                       for r in recs])
+    out = (df.groupby("category")[cols].mean() * 100).round(1)
+    out["n"] = df.groupby("category").size()      # number of test requests of this type
+    return out
 
 
 def failure_table(base_recs, lora_recs):
@@ -200,6 +209,9 @@ def failure_table(base_recs, lora_recs):
     b = {r["id"]: r["failure"] for r in base_recs}     # label per request, before
     l = {r["id"]: r["failure"] for r in lora_recs}     # label per request, after
     cats = sorted((set(b.values()) | set(l.values())) - {"ok"})
+    cols = ["baseline", "lora", "fixed_by_lora", "not_fixed", "introduced_by_lora"]
+    if not cats:                                    # neither model made any mistake
+        return pd.DataFrame(columns=cols).rename_axis("failure")
     rows = []
     for c in cats:
         rows.append({"failure": c,
@@ -209,6 +221,18 @@ def failure_table(base_recs, lora_recs):
                      "not_fixed": sum(b[i] == c and l[i] != "ok" for i in b),
                      "introduced_by_lora": sum(l[i] == c and b[i] == "ok" for i in b)})
     return pd.DataFrame(rows).set_index("failure")
+
+
+def failures_frame(recs, n=12):
+    """The first n failed requests as a table: mistake label, request, expected vs. actual calls, final answer."""
+    import pandas as pd
+    fmt = lambda calls: "; ".join(f"{c['name']}({json.dumps(c['arguments'])})" for c in calls) or "-"
+    rows = [{"mistake": r["failure"], "type": r["category"], "request": r["user"],
+             "expected calls": fmt(r["expected_calls"]), "calls made": fmt(r["calls"]),
+             "final answer": (r["final"] or "-").replace("\n", " ")[:200]}
+            for r in recs if r["failure"] != "ok"]
+    print(f"{len(rows)} failed requests out of {len(recs)}. Showing the first {min(n, len(rows))}.")
+    return pd.DataFrame(rows[:n], index=range(1, min(n, len(rows)) + 1))
 
 
 def show_failures(recs, n=10):

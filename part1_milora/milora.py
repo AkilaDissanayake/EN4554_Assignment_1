@@ -93,9 +93,11 @@ def init_svd_adapters(model, method: str, seed: int = 0, adapter: str = "default
         r = module.r[adapter]
         scale = module.scaling[adapter]               # alpha / r, applied to B @ A in the forward pass
 
-        # Split W into ranked directions. Done in 32-bit on the CPU for accuracy.
-        U, S, Vh = torch.linalg.svd(W.detach().float().cpu(), full_matrices=False)
-        idx = select_indices(S.numel(), r, method, gen)
+        # Split W into ranked directions. Done in 32-bit for accuracy,
+        # on the GPU if the model is there (much faster than the CPU).
+        Wf = W.detach().float()
+        U, S, Vh = torch.linalg.svd(Wf, full_matrices=False)
+        idx = select_indices(S.numel(), r, method, gen).to(S.device)
 
         # Share each direction's strength equally between B and A,
         # and divide out `scale` so that scale * (B @ A) equals the chosen piece exactly.
@@ -108,7 +110,7 @@ def init_svd_adapters(model, method: str, seed: int = 0, adapter: str = "default
 
         # Remove the chosen piece from the frozen weight, so frozen + adapter = W.
         W_sub = scale * (B @ A)
-        base.weight.data.copy_((W.detach().float().cpu() - W_sub).to(dtype).to(device))
+        base.weight.data.copy_((Wf - W_sub).to(dtype).to(device))
 
         stats[name] = {
             "shape": tuple(W.shape),
