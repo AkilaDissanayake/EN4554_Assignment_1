@@ -120,6 +120,7 @@ We make the examples from fill-in-the-blank sentence patterns.
 - **Test set:** 100 examples.
 - The test set uses different wording from the training set.
 - It also includes some cities and products the model never saw in training.
+- All 100 test requests are different from each other, and none appears in the training set.
 - About 1 in 6 requests need no tool at all. This checks that the model knows when not to use one.
 
 | Type of request | Train | Test |

@@ -147,11 +147,21 @@ NO_TOOL_TEST = [
     ("Write a short greeting for a birthday card.", "", []),
     ("I appreciate it, that's all for now.", "", []),
     ("What does a barometer measure?", "Air pressure", ["pressure"]),
-    ("Is a tomato a fruit or a vegetable, botanically?", "Fruit", ["fruit"]),
+    ("What colour is a ripe banana?", "Yellow", ["yellow"]),
     ("Briefly, what is a unit of measurement?", "", []),
     ("What's the past tense of 'run'?", "Ran", ["ran"]),
     ("Which instrument has 88 keys?", "Piano", ["piano"]),
     ("Name a primary colour.", "", ["red|blue|yellow"]),
+    ("What is the largest planet in our solar system?", "Jupiter", ["jupiter"]),
+    ("Who discovered penicillin?", "Alexander Fleming", ["fleming"]),
+    ("How many sides does a hexagon have?", "6", ["6"]),
+    ("What is the capital city of Australia?", "Canberra", ["canberra"]),
+    ("Which gas do humans need to breathe to stay alive?", "Oxygen", ["oxygen"]),
+    ("What is the opposite of 'ancient'?", "Modern", ["modern"]),
+    ("Which ocean lies between Africa and Australia?", "The Indian Ocean", ["indian"]),
+    ("How many minutes are in an hour?", "60", ["60"]),
+    ("What is the past tense of 'go'?", "Went", ["went"]),
+    ("Thanks, you've been very helpful!", "", []),
 ]
 
 # ----------------------------------------------------------------------------
@@ -267,15 +277,30 @@ def gen_price_qty(rng, split, i, products):
                     [[(c1, r1)], [(c2, r2)]], final, [total], [])
 
 
-def gen_no_tool(rng, split, i):
-    q, a, keys = rng.choice(NO_TOOL_TRAIN if split == "train" else NO_TOOL_TEST)
+def gen_no_tool(rng, split, i, pick=None):
+    """`pick` fixes the question (used for the test set, so no question repeats)."""
+    q, a, keys = pick or rng.choice(NO_TOOL_TRAIN if split == "train" else NO_TOOL_TEST)
     if split == "train":
         q = rng.choice(["", "", "Quick question: ", "Hey, "]) + q
     return _example(f"{split}-no_tool-{i}", split, "no_tool", q, [], a, [], keys)
 
 
+def _unique(make, i, seen, tries=500):
+    """Call make(i) until it gives a request text not in `seen`, then remember it."""
+    for _ in range(tries):
+        ex = make(i)
+        if ex["user"] not in seen:
+            seen.add(ex["user"])
+            return ex
+    raise RuntimeError("could not make enough different test requests - add more patterns or names")
+
+
 def build(seed: int = 0):
-    """Make the whole training set and test set. The same seed always gives the same data."""
+    """Make the whole training set and test set. The same seed always gives the same data.
+
+    Every test request is different from every other test request and from
+    every training request, so all 100 test requests are real, separate checks.
+    """
     rng = random.Random(seed)
     all_cities, all_products = list(WEATHER_DB), list(PRICE_DB)
     train_cities = [c for c in all_cities if c not in HELDOUT_CITIES]
@@ -291,12 +316,23 @@ def build(seed: int = 0):
                 "multi_weather": lambda i: gen_multi_weather(rng, split, i, cities),
                 "price_qty": lambda i: gen_price_qty(rng, split, i, products),
                 "no_tool": lambda i: gen_no_tool(rng, split, i)}
-        rows = [gens[cat](i) for cat, n in sizes.items() for i in range(n)]
+        if split == "train":
+            # Repeats are fine in training data.
+            rows = [gens[cat](i) for cat, n in sizes.items() for i in range(n)]
+        else:
+            # Test no-tool questions: drawn without replacement, so none repeats.
+            assert len(NO_TOOL_TEST) >= sizes["no_tool"], "need more no-tool test questions"
+            picks = rng.sample(NO_TOOL_TEST, sizes["no_tool"])
+            gens["no_tool"] = lambda i: gen_no_tool(rng, split, i, picks[i])
+            # All other test requests: re-drawn until the text is new.
+            seen = {r["user"] for r in out["train"]}
+            rows = [_unique(gens[cat], i, seen) for cat, n in sizes.items() for i in range(n)]
         rng.shuffle(rows)
         out[split] = rows
-    # sanity: no test prompt appears verbatim in train
+    # Safety checks: no test request appears in training, and no test request repeats.
     train_users = {r["user"] for r in out["train"]}
     assert not any(r["user"] in train_users for r in out["test"]), "test prompt leaked into train"
+    assert len({r["user"] for r in out["test"]}) == len(out["test"]), "a test request repeats"
     return out["train"], out["test"]
 
 
