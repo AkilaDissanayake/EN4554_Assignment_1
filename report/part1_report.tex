@@ -1,0 +1,169 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=1.8cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\captionsetup{font=small,labelfont=bf,skip=3pt}
+\setlist{nosep,leftmargin=*}
+\setlength{\parskip}{3pt}
+\setlength{\parindent}{0pt}
+
+\title{\vspace{-1.2cm}\textbf{Does MiLoRA's Knowledge-Preservation Claim Transfer to a Vision--Language Model?}\\[2pt]
+\large EN4554 Deep Learning for Vision -- Assignment 1, Part 1}
+\author{Name: \rule{4cm}{0.4pt} \qquad Index No.: \rule{3cm}{0.4pt}}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-1.0cm}
+
+\section{Central claim of the paper}
+MiLoRA~\cite{milora} initializes each LoRA adapter with the \emph{minor} singular components of the pretrained weight and freezes the principal part.
+The paper claims that adapting only this minor subspace preserves pretrained knowledge better (less forgetting) than LoRA~\cite{lora} and PiSSA~\cite{pissa}, while matching or improving fine-tuning accuracy.
+
+\section{Chosen concept and supporting evidence}
+We test the \textbf{knowledge-preservation} concept. Its main evidence is the paper's Table~8: after math fine-tuning of LLaMA2-7B, the cross-entropy between the fine-tuned and the base model's predictions on WikiText-103 is lowest for MiLoRA (Table~\ref{tab:paper}).
+Two further results support the mechanism behind it.
+Table~6 shows that initializing from the principal, random, or minor components gives increasing accuracy (GSM8K 60.7 / 63.2 / 64.0).
+Table~7 and Figure~2 show that MiLoRA's update is about as weakly aligned with the top singular directions of $W$ as a random matrix ($\|U^\top W V\|_F$: 1.86 vs.\ 1.50), whereas PiSSA's is strongly aligned (17.57).
+
+\begin{table}[h]
+\centering\small
+\caption{Paper evidence used (Wang et al.~\cite{milora}). Lower forgetting is better.}
+\label{tab:paper}
+\begin{tabular}{lccc}
+\toprule
+ & LoRA & PiSSA & MiLoRA \\
+\midrule
+Forgetting: cross-entropy vs.\ base model, WikiText-103 (Table~8) & 3.24 & 6.07 & \textbf{2.54} \\
+Overlap of $\Delta W$ with top directions of $W$, $\|U^\top W V\|_F$ (Table~7; random $=1.50$) & 1.82 & 17.57 & 1.86 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Translated hypothesis}
+\textbf{H1.} When a small VLM is fine-tuned on a text-reading VQA task (TextVQA), initializing the adapters from the minor singular components causes \emph{less forgetting} of other visual skills than LoRA or PiSSA, at a comparable gain on the target task.
+Forgetting is measured as (i) the shift of the model's predictive distribution away from the base model on held-out tasks (the direct analogue of Table~8), and (ii) the change in held-out accuracy.
+\textbf{Mechanistic prediction:} the learned update $\Delta W$ concentrates on the bottom-$r$ singular directions of the pretrained weight $W_0$.
+\textbf{H0.} At equal rank, data and training budget, the initializations do not differ in forgetting.
+
+\section{Experimental setup}
+\textbf{Model.} SmolVLM-256M-Instruct~\cite{smolvlm} (SigLIP image encoder and a SmolLM2-135M language decoder; 256M parameters in total).
+Following the paper's VLM setup, adapters are placed on all decoder projections (q, k, v, o, gate, up, down) with rank $r=16$, dropout 0.05, and the paper's scaling convention ($\alpha=2r$ for LoRA, $\alpha=r$ for the SVD methods).
+
+\textbf{Methods.} LoRA (A random, B $=0$); PiSSA (top-$r$ components); MiLoRA (bottom-$r$); and a \emph{Random}-$r$ control (the paper's Table~6), which isolates the effect of \emph{which} subspace is chosen.
+For the SVD methods, the chosen piece $W_{\text{sub}}$ is moved from the frozen weight into the adapter, so $W_{\text{res}}+BA=W_0$.
+We verified that the output is unchanged at initialization (maximum logit difference $\le 2.2\times10^{-4}$).
+The share of each weight's spectral energy placed in the adapter at initialization is 18.5\% for PiSSA, 4.5\% for Random and 0.36\% for MiLoRA.
+
+\textbf{Data.} One fixed sample (seed 1234) used by every run: 3000 TextVQA~\cite{textvqa} \emph{train} examples for fine-tuning; 500 TextVQA \emph{validation} examples (target task); 500 VQAv2~\cite{vqav2} and 300 DocVQA~\cite{docvqa} \emph{validation} examples (held-out retention tasks, never trained on).
+Images are resized to a longest side of 1024\,px, which is SmolVLM's own input size.
+
+\textbf{Training.} One epoch; AdamW with learning rate $2\times10^{-4}$, cosine schedule and 3\% warm-up; effective batch size 16 (8\,$\times$\,2 accumulation); gradient-norm clipping at 1.0; bf16 mixed precision with fp32 master weights; loss on answer tokens only.
+Three seeds (0, 1, 2) per method; one NVIDIA A40 GPU.
+
+\textbf{Metrics tied to the claim.}
+(i)~\emph{Distribution shift}: $\mathrm{KL}(p_{\text{base}}\,\|\,p_{\text{ft}})$ per answer token on the retention sets, computed teacher-forced on the reference answer (the analogue of Table~8; lower means less forgetting).
+(ii)~\emph{Retention change}: score minus base score on VQAv2 (VQA accuracy) and DocVQA (ANLS).
+(iii)~\emph{Target gain} on TextVQA, to rule out ``forgot less because it learned less''.
+(iv)~\emph{Mechanism}: the share of $\|\Delta W\|_F^2$, with $\Delta W=W_{\text{after}}-W_{\text{before}}$, that lies in the top-$r$ and bottom-$r$ singular subspaces of $W_0$ (the analogue of Table~7 and Figure~2).
+
+\section{Results and interpretation}
+\begin{table}[h]
+\centering\small
+\caption{Baseline (original model) vs.\ adapted models, language-decoder adapters. Mean $\pm$ standard deviation over 3 seeds. $\Delta$: change from base (points). KL: nats per answer token (lower is less forgetting).}
+\label{tab:main}
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{lccccccc}
+\toprule
+ & \multicolumn{2}{c}{TextVQA (target)} & \multicolumn{3}{c}{VQAv2 (retention)} & \multicolumn{2}{c}{DocVQA (retention)} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-6}\cmidrule(lr){7-8}
+Method & Accuracy & $\Delta$ & Accuracy & $\Delta$ & KL $\downarrow$ & ANLS $\Delta$ & KL $\downarrow$ \\
+\midrule
+Base (no fine-tuning) & 54.40 & -- & 68.14 & -- & 0 & -- & 0 \\
+LoRA   & 56.77$\pm$0.49 & +2.37 & 61.65$\pm$0.36 & $-$6.49 & 12.44$\pm$0.11 & +6.40 & 4.43$\pm$0.05 \\
+PiSSA  & 57.15$\pm$0.62 & +2.75 & 63.27$\pm$2.38 & $-$4.87 & 13.73$\pm$0.92 & +3.52 & 5.24$\pm$0.33 \\
+MiLoRA & 56.99$\pm$0.28 & +2.59 & 61.96$\pm$1.06 & $-$6.18 & \textbf{12.24$\pm$0.17} & +5.59 & \textbf{4.42$\pm$0.13} \\
+Random & 56.15$\pm$0.33 & +1.75 & 60.57$\pm$2.10 & $-$7.57 & 12.44$\pm$0.24 & +5.28 & 4.50$\pm$0.19 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.92\linewidth]{figures/fig_results.pdf}
+\caption{(a) Target gain vs.\ retention change on VQAv2. (b) Distribution shift from the base model on the retention sets. Error bars show the standard deviation over 3 seeds.}
+\label{fig:results}
+\end{figure}
+
+\textbf{Learning.} All methods gain a similar amount on TextVQA (+1.8 to +2.8 points), and MiLoRA gains slightly more than LoRA. Differences in forgetting are therefore not explained by weaker learning.
+
+\textbf{Forgetting (claim).} The distribution-shift ordering matches the paper: MiLoRA (12.24) $<$ LoRA (12.44) $<$ PiSSA (13.73) on VQAv2, and MiLoRA $\approx$ LoRA $<$ PiSSA on DocVQA.
+PiSSA's extra drift is clear, more than 1.5 standard deviations above the others.
+However, MiLoRA's advantage over LoRA (0.20 nats) is about one standard deviation and is not significant with three seeds.
+Accuracy-level retention does not separate the methods: the VQAv2 drop is $-6.2$ (MiLoRA) vs.\ $-6.5$ (LoRA), and PiSSA's smaller mean drop comes with a large spread ($\pm$2.4).
+DocVQA \emph{improves} for every method (positive transfer from reading text in photos), and PiSSA gains least, which is consistent with its larger disruption of the base model.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.92\linewidth]{figures/fig_subspace.pdf}
+\caption{Where the learned update lands (seed 0, averaged over the 30 decoder layers). Chance level is $r/d\approx0.03$ (and $\approx0.08$ for k/v, where $d=192$).}
+\label{fig:subspace}
+\end{figure}
+
+\textbf{Mechanism.} The paper's explanation transfers fully (Figure~\ref{fig:subspace}).
+MiLoRA places 29--78\% of its update energy on the bottom-$r$ directions of $W_0$ and at most 2.5\% on the top-$r$ directions; PiSSA is the mirror image (30--79\% on the top-$r$ directions).
+LoRA and Random stay close to chance level in both subspaces.
+
+\textbf{Verdict.} H1 is \emph{partially supported}.
+The mechanism and the ordering of forgetting carry over, and PiSSA clearly forgets most.
+For this 135M decoder (rank 16, one epoch), however, MiLoRA's gain over standard LoRA is marginal.
+A plausible reason is that LoRA's update is already almost orthogonal to the principal subspace (chance-level overlap in Figure~\ref{fig:subspace}), which leaves little room for improvement.
+In addition, a large share of the KL comes from a change of answer style (short, lower-case answers) that is common to all methods.
+
+\textbf{Vision-specific extension (bonus).} MiLoRA assumes that minor singular directions carry little essential knowledge.
+In an image encoder they might instead encode fine detail.
+The encoder's spectrum is more concentrated than the decoder's: the bottom-16 directions hold 0.09\% of the energy, vs.\ 0.36\% in the decoder.
+We therefore placed adapters on the SigLIP encoder only (seed 0; batch size 4 with 4-step accumulation, giving the same effective batch size of 16).
+
+\begin{table}[h]
+\centering\small
+\caption{Encoder-only adapters (1 seed). $\Delta$: change from base (points).}
+\label{tab:vision}
+\begin{tabular}{lccccc}
+\toprule
+Method & TextVQA $\Delta$ & VQAv2 $\Delta$ & VQAv2 KL $\downarrow$ & DocVQA $\Delta$ & DocVQA KL $\downarrow$ \\
+\midrule
+LoRA   & +0.22 & $-$5.86 & 3.85 & \textbf{+0.13} & 1.05 \\
+PiSSA  & $-$0.04 & $-$8.60 & 3.93 & $-$3.15 & 1.29 \\
+MiLoRA & $-$0.02 & \textbf{$-$4.96} & \textbf{3.73} & $-$2.35 & \textbf{0.94} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+MiLoRA again shows the least distribution shift and the best VQAv2 retention, but it \emph{hurts DocVQA} more than LoRA ($-2.35$ vs.\ $+0.13$).
+DocVQA depends on reading small, dense text.
+This suggests that the minor directions of a vision encoder are not pure noise: they carry fine-grained detail, so ``minor = safe to change'' depends on the task.
+Encoder-only adaptation also gave no TextVQA gain, which indicates that task adaptation happens mainly in the language decoder.
+These bonus results come from a single seed and should be read as indicative.
+
+\textbf{Limitations.} One model size, rank 16, one epoch and three seeds. SmolVLM may have seen these datasets during pre-training (we therefore report changes relative to the base model). The KL values include a style shift shared by all methods.
+
+\textbf{Code.} \url{https://github.com/AkilaDissanayake/EN4554_Assignment_1} (\texttt{part1\_milora/}).
+
+\begin{thebibliography}{9}\small
+\setlength{\itemsep}{0pt}
+\bibitem{milora} H.~Wang, Y.~Li, S.~Wang, G.~Chen, Y.~Chen. MiLoRA: Harnessing minor singular components for parameter-efficient LLM finetuning. \emph{NAACL}, 2025.
+\bibitem{lora} E.~J.~Hu et al. LoRA: Low-rank adaptation of large language models. \emph{ICLR}, 2022.
+\bibitem{pissa} F.~Meng, Z.~Wang, M.~Zhang. PiSSA: Principal singular values and singular vectors adaptation of large language models. \emph{NeurIPS}, 2024.
+\bibitem{smolvlm} A.~Marafioti et al. SmolVLM: Redefining small and efficient multimodal models. arXiv:2504.05299, 2025.
+\bibitem{textvqa} A.~Singh et al. Towards VQA models that can read. \emph{CVPR}, 2019.
+\bibitem{vqav2} Y.~Goyal et al. Making the V in VQA matter. \emph{CVPR}, 2017.
+\bibitem{docvqa} M.~Mathew, D.~Karatzas, C.~V.~Jawahar. DocVQA: A dataset for VQA on document images. \emph{WACV}, 2021.
+\end{thebibliography}
+\end{document}

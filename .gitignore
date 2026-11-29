@@ -14,3 +14,11 @@ venv/
 
 # Assignment brief (course material, not ours to publish)
 EN4554_Assignment.pdf
+
+# LaTeX build files
+report/*.aux
+report/*.log
+report/*.out
+
+# Large result archives (kept locally, too big for GitHub)
+*.zip
