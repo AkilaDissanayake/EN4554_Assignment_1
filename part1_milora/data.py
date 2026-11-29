@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from collections import Counter
 
 import torch
@@ -102,9 +103,15 @@ def load_subsets(cfg, names=tuple(SOURCES), must_exist: bool = False) -> dict[st
         else:
             print(f"[data] building {name} (n={n}) ...")
             ds = build_subset(name, n, cfg.data_seed)
-            ds.save_to_disk(path)
             with open(path + "_ids.json", "w") as f:
-                json.dump(ds["id"], f)
+                json.dump(list(ds["id"]), f)   # list(): newer `datasets` returns a Column object
+            # Save to a temporary folder first, then rename it. Renaming is instant, so if
+            # the notebook is stopped while saving, no half-saved folder is ever left behind.
+            tmp = path + ".tmp"
+            shutil.rmtree(tmp, ignore_errors=True)      # left over from an earlier stop
+            ds.save_to_disk(tmp)
+            os.rename(tmp, path)
+            ds = load_from_disk(path)
         out[name] = ds
         print(f"[data] {name}: {len(ds)} examples")
     return out
