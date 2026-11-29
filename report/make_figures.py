@@ -8,11 +8,12 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 plt.rcParams.update({
-    "font.family": "sans-serif",
-    "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"],
-    "font.size": 8,
+    "font.family": "serif",
+    "font.serif": ["Times New Roman", "Times", "DejaVu Serif"],
+    "mathtext.fontset": "stix",
+    "font.size": 8.5,
     "axes.titlesize": 8.5,
-    "axes.titleweight": "bold",
+    "axes.titleweight": "normal",
     "axes.labelsize": 8,
     "axes.edgecolor": "#5f646e",
     "axes.linewidth": 0.6,
@@ -31,7 +32,7 @@ plt.rcParams.update({
     "pdf.fonttype": 42,
 })
 
-TITLE = "#004885"   # report accent colour
+TITLE = "black"
 METHODS = ["LoRA", "MiLoRA", "PiSSA", "Random"]
 COLORS = {"LoRA": "#2f6db5", "MiLoRA": "#1a9850", "PiSSA": "#d0453a", "Random": "#8c939c"}
 
