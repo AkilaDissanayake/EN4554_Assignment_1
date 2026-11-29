@@ -16,12 +16,15 @@ The main [README](../README.md) explains how to start a pod.
 | `train.py` | Loads the model and trains it |
 | `evaluate.py` | Scores the answers and measures how much the model changed |
 | `analysis.py` | Explains the results (the paper's Table 7) and makes tables and plots |
+| `run_experiment.py` | Trains and tests one setting. The notebook starts several at once. |
+| `amp.py` | Picks the 16-bit number format for the GPU |
 | `make_notebook.py` | Rebuilds the notebook from code |
 
 ## Default settings
 - **Model:** SmolVLM-256M-Instruct. Only the language part is trained, as in the paper.
 - **Rank:** 16.
 - **Training:** learning rate 0.0002, 1 pass over the data, batch size 16, 16-bit numbers.
+- **Runs:** 4 methods × 3 seeds, plus 3 bonus runs, 4 at a time on one GPU.
 - **Data:** the same examples in every run.
 
 | Use | Dataset | Examples |

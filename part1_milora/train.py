@@ -1,7 +1,7 @@
-"""Model loading and the fp16 training loop (free-Colab T4 friendly).
+"""Model loading and the training loop.
 
-Master weights are kept in fp32 and the forward pass runs under fp16 autocast
-with a GradScaler: stable on a T4 (no bf16) and the 256M model fits easily.
+Master weights are kept in fp32 and the forward pass runs in 16-bit
+(bf16 on an A40, fp16 with loss scaling on older GPUs such as a T4).
 """
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ except ImportError:  # older transformers
     from transformers import AutoModelForVision2Seq as _AutoVLM
 
 from data import TrainCollator
+from amp import amp_dtype, autocast
 from milora import build_peft_model, trainable_state_dict, load_trainable_state_dict
 
 
@@ -86,8 +87,7 @@ def train(cfg, train_ds, processor, log_every: int = 10):
     opt = torch.optim.AdamW(params, lr=cfg.lr, weight_decay=cfg.weight_decay)
     total_steps = math.ceil(len(dl) * cfg.epochs / cfg.grad_accum)
     sched = get_cosine_schedule_with_warmup(opt, int(cfg.warmup_ratio * total_steps), total_steps)
-    use_amp = cfg.fp16 and dev.type == "cuda"
-    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
+    scaler = torch.amp.GradScaler("cuda", enabled=amp_dtype(cfg.precision) == torch.float16)
 
     model.train()
     log, step, t0 = [], 0, time.time()
@@ -95,7 +95,7 @@ def train(cfg, train_ds, processor, log_every: int = 10):
     for epoch in range(cfg.epochs):
         for i, batch in enumerate(dl):
             batch = {k: v.to(dev) for k, v in batch.items()}
-            with torch.autocast(dev.type, dtype=torch.float16, enabled=use_amp):
+            with autocast(cfg.precision):
                 loss = model(**batch).loss / cfg.grad_accum
             scaler.scale(loss).backward()
             running += loss.item()

@@ -59,7 +59,7 @@ class Config:
     warmup_ratio: float = 0.03
     weight_decay: float = 0.0
     max_grad_norm: float = 1.0
-    fp16: bool = True                  # T4 has no bf16
+    precision: str = "auto"            # "auto": bf16 if the GPU supports it (A40), else fp16 (T4)
     num_workers: int = 2
 
     # --- evaluation ------------------------------------------------------

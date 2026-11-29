@@ -15,6 +15,8 @@ The main [README](../README.md) explains how to start a pod.
 | `dataset.py` | Makes 600 training and 100 test requests. The test requests use different wording. |
 | `train.py` | LoRA training. The model learns only from its own replies. |
 | `evaluate.py` | The four scores, the failure labels, and what LoRA fixed or broke |
+| `run_part2.py` | One job: test the original model, or train LoRA and test it. The notebook runs both at once. |
+| `amp.py` | Picks the 16-bit number format for the GPU |
 | `make_notebook.py` | Rebuilds the notebook from code |
 
 ## Default settings

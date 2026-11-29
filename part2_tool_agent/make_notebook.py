@@ -48,6 +48,7 @@ REPO_DIR = os.path.dirname(CODE_DIR)
 OUT_ROOT = os.path.join(CODE_DIR, "results")
 os.environ.setdefault("HF_HOME", os.path.join(REPO_DIR, ".hf_cache"))
 sys.path.insert(0, CODE_DIR)
+sys.path.insert(0, REPO_DIR)                       # for parallel.py
 os.makedirs(OUT_ROOT, exist_ok=True)
 print("code   :", CODE_DIR)
 print("results:", OUT_ROOT)
@@ -65,8 +66,9 @@ from collections import Counter
 from tools import run_tool
 from agent import Agent, parse_tool_calls
 import dataset
-from train import TrainConfig, load_base, train_lora, load_lora, set_seed, device
-from evaluate import run_eval, summarize, per_category, failure_table, show_failures
+from train import set_seed
+from evaluate import summarize, per_category, failure_table, show_failures
+from parallel import run_jobs, python_job
 
 SEED = 42
 set_seed(SEED)
@@ -120,54 +122,40 @@ for r in test_rows[:5]:
 """)
 
 md(r"""
-## 3. Before fine-tuning
+## 3. Test before, and train with LoRA, at the same time
 
-We run the original model on the 100 test requests.
-This takes about 5 to 10 minutes.
-""")
+Two jobs run side by side on the GPU:
 
-code(r"""
-cfg = TrainConfig(out_dir=f"{OUT_ROOT}/lora_adapter", seed=SEED)
-base_model, tok = load_base(cfg.model_id, torch.float16 if torch.cuda.is_available() else torch.float32)
-base_path = f"{OUT_ROOT}/eval_baseline.json"
-if os.path.exists(base_path):
-    base_recs = json.load(open(base_path))
-else:
-    base_recs = run_eval(Agent(base_model, tok), test_rows, base_path)
-print(summarize(base_recs))
-del base_model; torch.cuda.empty_cache()
-""")
+| Job | What it does |
+|---|---|
+| `baseline` | Runs the original model on the 100 test requests |
+| `lora` | Trains with LoRA, then runs the trained model on the same 100 requests |
 
-md(r"""
-## 4. Fine-tune with LoRA
-
-The model only learns from its own replies: the tool calls and the final answers.
+**How LoRA training works here.** The model only learns from its own replies: the tool calls and the final answers.
 It does not learn from the user's words or the tool results.
 
 **Settings.** Rank 16, learning rate 0.0002, 2 passes over the data, batch size 8.
 
-This takes about 5 minutes on a fast GPU.
+On an A40 both jobs finish in about 10 to 15 minutes.
+The box below updates every 20 seconds. Full output is saved in `results/logs/`.
+If the pod stops, run the cell again. Finished jobs are skipped.
+
+You can also run Part 1 at the same time. Both parts fit on an A40 together.
 """)
 
 code(r"""
-if os.path.exists(os.path.join(cfg.out_dir, "adapter_model.safetensors")):
-    lora_model, tok = load_lora(cfg)
-else:
-    lora_model, tok = train_lora(cfg, train_rows)
-""")
+jobs = [python_job(stage, "run_part2.py", {"stage": stage, "out_root": OUT_ROOT, "seed": SEED},
+                   cwd=CODE_DIR, done_file=f"{OUT_ROOT}/eval_{stage}.json")
+        for stage in ["baseline", "lora"]]
+status = run_jobs(jobs, max_parallel=2, log_dir=f"{OUT_ROOT}/logs")
+print(status)
 
-md("Run the fine-tuned model on the same 100 test requests.")
-
-code(r"""
-lora_path = f"{OUT_ROOT}/eval_lora.json"
-if os.path.exists(lora_path):
-    lora_recs = json.load(open(lora_path))
-else:
-    lora_recs = run_eval(Agent(lora_model, tok), test_rows, lora_path)
+base_recs = json.load(open(f"{OUT_ROOT}/eval_baseline.json"))
+lora_recs = json.load(open(f"{OUT_ROOT}/eval_lora.json"))
 """)
 
 md(r"""
-## 5. Before vs. after
+## 4. Before vs. after
 
 We measure four things. All are percentages, and higher is better.
 
@@ -192,7 +180,7 @@ display(pd.concat({"before": per_category(base_recs), "after": per_category(lora
 """)
 
 md(r"""
-## 6. What went wrong?
+## 5. What went wrong?
 
 Each failed request gets one label:
 
@@ -227,12 +215,12 @@ show_failures(lora_recs, n=12)
 """)
 
 md(r"""
-## 7. Notes for the write-up (1 page at most)
+## 6. Notes for the write-up (1 page at most)
 
 **What to include.**
 - Model, tools, number of examples, LoRA settings and seed (42).
-- The before vs. after table from section 5.
-- The failure table from section 6.
+- The before vs. after table from section 4.
+- The failure table from section 5.
 
 **Question to discuss: could a better prompt alone have been enough?**
 - Format mistakes might be fixed with a few examples in the prompt.

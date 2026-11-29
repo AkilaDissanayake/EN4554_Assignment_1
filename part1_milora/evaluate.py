@@ -20,6 +20,7 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
+from amp import autocast
 from data import EvalCollator, TeacherForcedCollator, move
 
 # ----------------------------------------------------------------------------
@@ -90,8 +91,8 @@ METRIC = {"textvqa_val": vqa_accuracy, "vqav2_val": vqa_accuracy, "docvqa_val": 
 # ----------------------------------------------------------------------------
 # Generation-based accuracy
 # ----------------------------------------------------------------------------
-def _autocast(dev, enabled=True):
-    return torch.autocast(dev.type, dtype=torch.float16, enabled=enabled and dev.type == "cuda")
+def _autocast(dev):
+    return autocast("auto")
 
 
 @torch.no_grad()

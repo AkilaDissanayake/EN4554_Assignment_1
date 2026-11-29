@@ -20,6 +20,7 @@ from torch.utils.data import DataLoader
 from transformers import AutoModelForCausalLM, AutoTokenizer, get_cosine_schedule_with_warmup
 from peft import LoraConfig, get_peft_model, PeftModel
 
+from amp import amp_dtype, autocast
 from tools import TOOL_SCHEMAS
 
 
@@ -37,7 +38,7 @@ class TrainConfig:
     warmup_ratio: float = 0.05
     max_len: int = 1024
     seed: int = 42
-    fp16: bool = True
+    precision: str = "auto"      # bf16 on A40, fp16 on T4
     out_dir: str = "results/lora_adapter"
 
 
@@ -121,15 +122,14 @@ def train_lora(cfg: TrainConfig, train_rows, log_every=10):
     opt = torch.optim.AdamW(params, lr=cfg.lr)
     total = math.ceil(len(dl) * cfg.epochs / cfg.grad_accum)
     sched = get_cosine_schedule_with_warmup(opt, int(cfg.warmup_ratio * total), total)
-    use_amp = cfg.fp16 and dev.type == "cuda"
-    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
+    scaler = torch.amp.GradScaler("cuda", enabled=amp_dtype(cfg.precision) == torch.float16)
 
     model.train()
     log, step, running, t0 = [], 0, 0.0, time.time()
     for ep in range(cfg.epochs):
         for i, batch in enumerate(dl):
             batch = {k: v.to(dev) for k, v in batch.items()}
-            with torch.autocast(dev.type, dtype=torch.float16, enabled=use_amp):
+            with autocast(cfg.precision):
                 loss = model(**batch).loss / cfg.grad_accum
             scaler.scale(loss).backward()
             running += loss.item()

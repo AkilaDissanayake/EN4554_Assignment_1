@@ -10,6 +10,7 @@ import re
 
 import torch
 
+from amp import autocast
 from tools import TOOL_SCHEMAS, run_tool
 
 SYSTEM_PROMPT = (
@@ -71,8 +72,7 @@ class Agent:
         prompt = self.tok.apply_chat_template(messages, tools=TOOL_SCHEMAS,
                                               add_generation_prompt=True, tokenize=False)
         enc = self.tok(prompt, return_tensors="pt").to(self.model.device)
-        dev = self.model.device
-        with torch.autocast(dev.type, dtype=torch.float16, enabled=dev.type == "cuda"):
+        with autocast("auto"):
             out = self.model.generate(**enc, max_new_tokens=self.max_new_tokens, do_sample=False,
                                       pad_token_id=self.tok.pad_token_id or self.tok.eos_token_id)
         return self.tok.decode(out[0, enc["input_ids"].shape[1]:], skip_special_tokens=True).strip()

@@ -72,7 +72,9 @@ def build_subset(name: str, n: int, seed: int, buffer_size: int = 1000) -> Datas
     return Dataset.from_list(rows, features=FEATURES)
 
 
-def load_subsets(cfg, names=tuple(SOURCES)) -> dict[str, Dataset]:
+def load_subsets(cfg, names=tuple(SOURCES), must_exist: bool = False) -> dict[str, Dataset]:
+    """must_exist=True is used by parallel jobs: they only read the cache,
+    so several jobs never try to download and write the same files."""
     data_dir = os.path.join(cfg.out_root, "data")
     out = {}
     for name in names:
@@ -80,6 +82,8 @@ def load_subsets(cfg, names=tuple(SOURCES)) -> dict[str, Dataset]:
         path = os.path.join(data_dir, f"{name}_n{n}_seed{cfg.data_seed}")
         if os.path.exists(path):
             ds = load_from_disk(path)
+        elif must_exist:
+            raise FileNotFoundError(f"{path} missing - run the data cell in the notebook first")
         else:
             print(f"[data] building {name} (n={n}) ...")
             ds = build_subset(name, n, cfg.data_seed)

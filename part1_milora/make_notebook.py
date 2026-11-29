@@ -63,6 +63,7 @@ REPO_DIR = os.path.dirname(CODE_DIR)
 OUT_ROOT = os.path.join(CODE_DIR, "results")
 os.environ.setdefault("HF_HOME", os.path.join(REPO_DIR, ".hf_cache"))
 sys.path.insert(0, CODE_DIR)
+sys.path.insert(0, REPO_DIR)                       # for parallel.py
 os.makedirs(OUT_ROOT, exist_ok=True)
 print("code   :", CODE_DIR)
 print("results:", OUT_ROOT)
@@ -77,8 +78,9 @@ code(r"""
 
 md(r"""
 Load the code and pick the settings.
-- `SEEDS = [0]` gives a first full result in about 1 hour.
-- Add seeds 1 and 2 later, so the report can show an average and a spread.
+- `SEEDS`: we repeat each run 3 times with different random starts. This shows how much results vary by chance.
+- `PARALLEL`: how many training runs share the GPU at once. 4 suits an A40 (48 GB).
+- `RUN_BONUS`: also run the bonus experiment from section 7.
 """)
 
 code(r"""
@@ -91,14 +93,22 @@ from train import (load_processor, load_base_model, train, load_trained,
                    check_identity_at_init, device, set_seed)
 from evaluate import evaluate_model
 from milora import init_svd_adapters, summarize_init
+from amp import amp_dtype
 import analysis
+from parallel import run_jobs, python_job
 
 print("torch", torch.__version__, "| transformers", transformers.__version__, "| peft", peft.__version__)
 print("GPU:", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none - this will be very slow")
+print("16-bit format:", amp_dtype())
 
 METHODS = ["lora", "pissa", "milora", "random"]
-SEEDS = [0]          # later: [0, 1, 2]
+SEEDS = [0, 1, 2]
 RANK = 16
+PARALLEL = 4
+RUN_BONUS = True
+# CPU cores for loading images, shared between the parallel runs
+WORKERS = max(1, (os.cpu_count() or 4) // PARALLEL - 1)
+print("CPU cores:", os.cpu_count(), "| image loaders per run:", WORKERS)
 
 def free():
     gc.collect(); torch.cuda.empty_cache()
@@ -173,6 +183,7 @@ Every later score is compared with these numbers.
 code(r"""
 base_model = load_base_model(base_cfg).eval()
 base_metrics = evaluate_model(base_model, processor, eval_sets, base_cfg, os.path.join(OUT_ROOT, "base"))
+del base_model; free()          # give the GPU back to the training runs
 base_metrics
 """)
 
@@ -187,23 +198,35 @@ After training we measure three things:
 - **VQAv2 and DocVQA scores.** How much did it forget?
 - **Change from the original model.** How different are its answers now? (This matches Table 8 in the paper.)
 
-Each run takes about 5 to 10 minutes on a fast GPU.
-If the pod stops, run the cell again. Finished runs are skipped.
+**Running in parallel.** Each run is a separate program.
+`PARALLEL` runs share the GPU at the same time, and the rest wait their turn.
+The box below updates every 20 seconds. It shows each run's latest message and how much GPU memory is in use.
+
+- 4 methods × 3 seeds = 12 runs, plus 3 bonus runs.
+- On an A40 this takes about 45 to 75 minutes in total.
+- Each run's full output is saved in `results/logs/`.
+- If the pod stops, run the cell again. Finished runs are skipped.
 """)
 
 code(r"""
-# A frozen copy of the original model, used to measure how much the answers changed.
-ref_dtype = torch.float16 if torch.cuda.is_available() else torch.float32
-base_ref = base_model.to(ref_dtype).eval()
+jobs = []
+plan = [(m, s, "text") for s in SEEDS for m in METHODS]
+if RUN_BONUS:
+    plan += [(m, 0, "vision") for m in ["lora", "milora", "pissa"]]
+for m, s, place in plan:
+    cfg = Config(out_root=OUT_ROOT, rank=RANK, method=m, seed=s, placement=place)
+    jobs.append(python_job(cfg.run_name, "run_experiment.py",
+                           {"method": m, "seed": s, "placement": place, "rank": RANK,
+                            "out_root": OUT_ROOT, "num_workers": WORKERS},
+                           cwd=CODE_DIR, done_file=os.path.join(cfg.run_dir, "metrics.json")))
 
-for seed in SEEDS:
-    for m in METHODS:
-        cfg = Config(out_root=OUT_ROOT, rank=RANK, method=m, seed=seed)
-        if os.path.exists(os.path.join(cfg.run_dir, "metrics.json")):
-            print("already done:", cfg.run_name); continue
-        model = train(cfg, train_ds, processor)
-        evaluate_model(model, processor, eval_sets, cfg, cfg.run_dir, base_model=base_ref)
-        del model; free()
+status = run_jobs(jobs, max_parallel=PARALLEL, log_dir=os.path.join(OUT_ROOT, "logs"))
+failed = {k: v for k, v in status.items() if v.startswith("failed")}
+print("\nAll runs finished." if not failed else f"\n{len(failed)} run(s) failed: {failed}")
+""")
+
+md(r"""
+**If GPU memory runs out** (the log shows "CUDA out of memory"), set `PARALLEL = 3` in the settings cell and run this cell again.
 """)
 
 md(r"""
@@ -307,6 +330,7 @@ Reading small letters is exactly what TextVQA and DocVQA need.
 We test this in two steps:
 1. Compare how the weights of the two parts are spread out.
 2. Train the image part only, with LoRA, MiLoRA and PiSSA, then compare forgetting.
+   These runs already happened in section 4 (when `RUN_BONUS = True`).
 """)
 
 code(r"""
@@ -324,15 +348,12 @@ ax.set_ylabel("strength, relative to the strongest"); ax.legend()
 fig.savefig(os.path.join(OUT_ROOT, "spectra.png"), dpi=200)
 """)
 
-code(r"""
-for m in ["lora", "milora", "pissa"]:
-    cfg = Config(out_root=OUT_ROOT, rank=RANK, method=m, seed=0, placement="vision")
-    if os.path.exists(os.path.join(cfg.run_dir, "metrics.json")):
-        print("already done:", cfg.run_name); continue
-    model = train(cfg, train_ds, processor)
-    evaluate_model(model, processor, eval_sets, cfg, cfg.run_dir, base_model=base_ref)
-    del model; free()
+md(r"""
+Results for both parts side by side.
+Rows marked `vision` trained the image part, and rows marked `text` trained the language part.
+""")
 
+code(r"""
 df, base = analysis.collect_results(OUT_ROOT)
 display(analysis.summary_table(df, cols))
 """)
