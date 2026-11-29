@@ -50,9 +50,10 @@ md(r"""
 
 This cell sets the folders and hides harmless messages.
 - Results go to `part1_milora/results/`.
-- Downloaded models go to RunPod's download folder on the volume disk (usually `/workspace/.cache/huggingface`).
-- The RunPod disk does not allow changing file permissions, so some tools print warnings about it.
-  These warnings are harmless, so this cell hides them.
+- Downloaded models go to the pod's fast local disk (`/root/.cache/huggingface`).
+  The `/workspace` network disk is slow for many small files, and downloads there can break.
+  Local downloads are lost when the pod stops, but they only take a minute or two to download again.
+- Some tools print harmless warnings, so this cell hides them.
 """)
 
 code(r"""
@@ -60,7 +61,10 @@ import os, sys
 CODE_DIR = os.path.abspath(".")                    # this folder: part1_milora
 REPO_DIR = os.path.dirname(CODE_DIR)
 OUT_ROOT = os.path.join(CODE_DIR, "results")
-os.environ.setdefault("HF_HOME", os.path.join(REPO_DIR, ".hf_cache"))
+if os.environ.get("RUNPOD_POD_ID"):                # on RunPod: download to the fast local disk
+    os.environ["HF_HOME"] = "/root/.cache/huggingface"
+else:
+    os.environ.setdefault("HF_HOME", os.path.join(REPO_DIR, ".hf_cache"))
 sys.path.insert(0, CODE_DIR)
 sys.path.insert(0, REPO_DIR)                       # for parallel.py
 os.makedirs(OUT_ROOT, exist_ok=True)

@@ -18,6 +18,7 @@ The notebooks therefore run several jobs on the GPU at the same time.
 - **GPU:** 1 × A40 (48 GB).
 - **Template:** RunPod PyTorch. PyTorch comes pre-installed.
 - **Volume disk:** at least 50 GB. It is mounted at `/workspace`.
+- **Container disk:** at least 30 GB. Downloaded models are stored here, because it is faster than the volume disk.
 - **CPU:** more cores is better, because the cores prepare images for the parallel runs. Most A40 pods have 8 to 16.
 - Files on the volume stay there when you stop the pod.
 
