@@ -12,21 +12,36 @@
 \setlist{nosep,leftmargin=*}
 \setlength{\parskip}{3pt}
 \setlength{\parindent}{0pt}
-
-\title{\vspace{-1.2cm}\textbf{Does MiLoRA's Knowledge-Preservation Claim Transfer to a Vision--Language Model?}\\[2pt]
-\large EN4554 Deep Learning for Vision -- Assignment 1, Part 1}
-\author{Name: \rule{4cm}{0.4pt} \qquad Index No.: \rule{3cm}{0.4pt}}
-\date{}
+% Sections inside each part are numbered 1, 2, 3, ...
+\renewcommand{\thesubsection}{\arabic{subsection}}
+% Smaller heading for the reference list
+\makeatletter
+\renewenvironment{thebibliography}[1]
+  {\subsection*{References}\small
+   \list{\@biblabel{\@arabic\c@enumiv}}{\settowidth\labelwidth{\@biblabel{#1}}%
+     \leftmargin\labelwidth\advance\leftmargin\labelsep\usecounter{enumiv}%
+     \let\p@enumiv\@empty\renewcommand\theenumiv{\@arabic\c@enumiv}}}
+  {\endlist}
+\makeatother
 
 \begin{document}
-\maketitle
-\vspace{-1.0cm}
 
-\section{Central claim of the paper}
+%======================================================================
+\begin{center}
+{\Large\textbf{EN4554 Deep Learning for Vision -- Assignment 1: LoRA}}\\[4pt]
+Name: \rule{4cm}{0.4pt} \qquad Index No.: \rule{3cm}{0.4pt}\\[3pt]
+\textbf{Code (public repository):} \url{https://github.com/AkilaDissanayake/EN4554_Assignment_1}
+\end{center}
+\vspace{-4pt}
+
+%======================================================================
+\section*{Part 1: Does MiLoRA's Knowledge-Preservation Claim Transfer to a Vision--Language Model?}
+
+\subsection{Central claim of the paper}
 MiLoRA~\cite{milora} initializes each LoRA adapter with the \emph{minor} singular components of the pretrained weight and freezes the principal part.
 The paper claims that adapting only this minor subspace preserves pretrained knowledge better (less forgetting) than LoRA~\cite{lora} and PiSSA~\cite{pissa}, while matching or improving fine-tuning accuracy.
 
-\section{Chosen concept and supporting evidence}
+\subsection{Chosen concept and supporting evidence}
 We test the \textbf{knowledge-preservation} concept. Its main evidence is the paper's Table~8: after math fine-tuning of LLaMA2-7B, the cross-entropy between the fine-tuned and the base model's predictions on WikiText-103 is lowest for MiLoRA (Table~\ref{tab:paper}).
 Two further results support the mechanism behind it.
 Table~6 shows that initializing from the principal, random, or minor components gives increasing accuracy (GSM8K 60.7 / 63.2 / 64.0).
@@ -46,13 +61,13 @@ Overlap of $\Delta W$ with top directions of $W$, $\|U^\top W V\|_F$ (Table~7; r
 \end{tabular}
 \end{table}
 
-\section{Translated hypothesis}
+\subsection{Translated hypothesis}
 \textbf{H1.} When a small VLM is fine-tuned on a text-reading VQA task (TextVQA), initializing the adapters from the minor singular components causes \emph{less forgetting} of other visual skills than LoRA or PiSSA, at a comparable gain on the target task.
 Forgetting is measured as (i) the shift of the model's predictive distribution away from the base model on held-out tasks (the direct analogue of Table~8), and (ii) the change in held-out accuracy.
 \textbf{Mechanistic prediction:} the learned update $\Delta W$ concentrates on the bottom-$r$ singular directions of the pretrained weight $W_0$.
 \textbf{H0.} At equal rank, data and training budget, the initializations do not differ in forgetting.
 
-\section{Experimental setup}
+\subsection{Experimental setup}
 \textbf{Model.} SmolVLM-256M-Instruct~\cite{smolvlm} (SigLIP image encoder and a SmolLM2-135M language decoder; 256M parameters in total).
 Following the paper's VLM setup, adapters are placed on all decoder projections (q, k, v, o, gate, up, down) with rank $r=16$, dropout 0.05, and the paper's scaling convention ($\alpha=2r$ for LoRA, $\alpha=r$ for the SVD methods).
 
@@ -73,7 +88,7 @@ Three seeds (0, 1, 2) per method; one NVIDIA A40 GPU.
 (iii)~\emph{Target gain} on TextVQA, to rule out ``forgot less because it learned less''.
 (iv)~\emph{Mechanism}: the share of $\|\Delta W\|_F^2$, with $\Delta W=W_{\text{after}}-W_{\text{before}}$, that lies in the top-$r$ and bottom-$r$ singular subspaces of $W_0$ (the analogue of Table~7 and Figure~2).
 
-\section{Results and interpretation}
+\subsection{Results and interpretation}
 \begin{table}[h]
 \centering\small
 \caption{Baseline (original model) vs.\ adapted models, language-decoder adapters. Mean $\pm$ standard deviation over 3 seeds. $\Delta$: change from base (points). KL: nats per answer token (lower is less forgetting).}
@@ -154,7 +169,7 @@ These bonus results come from a single seed and should be read as indicative.
 
 \textbf{Limitations.} One model size, rank 16, one epoch and three seeds. SmolVLM may have seen these datasets during pre-training (we therefore report changes relative to the base model). The KL values include a style shift shared by all methods.
 
-\textbf{Code.} \url{https://github.com/AkilaDissanayake/EN4554_Assignment_1} (\texttt{part1\_milora/}).
+\textbf{Code.} \texttt{part1\_milora/} in the repository linked above.
 
 \begin{thebibliography}{9}\small
 \setlength{\itemsep}{0pt}
@@ -166,4 +181,69 @@ These bonus results come from a single seed and should be read as indicative.
 \bibitem{vqav2} Y.~Goyal et al. Making the V in VQA matter. \emph{CVPR}, 2017.
 \bibitem{docvqa} M.~Mathew, D.~Karatzas, C.~V.~Jawahar. DocVQA: A dataset for VQA on document images. \emph{WACV}, 2021.
 \end{thebibliography}
+
+%======================================================================
+\clearpage
+\newgeometry{margin=1.4cm}
+\setlength{\parskip}{2pt}
+\captionsetup{skip=2pt}
+\section*{Part 2: LoRA Fine-Tuning a Small LLM for Tool Calling}
+\vspace{-4pt}
+\textbf{Setup.} \emph{Model:} Qwen2.5-0.5B-Instruct (494M parameters), whose chat template supports tools; calls are emitted as \texttt{<tool\_call>\{json\}</tool\_call>}.
+\emph{Tools:} \texttt{calculator} (safe arithmetic evaluator), \texttt{convert\_units} (length, mass, volume, temperature), \texttt{get\_weather} (fictional values for 24 cities) and \texttt{get\_price} (16 fictional products). The made-up values force the model to call a tool instead of answering from memory.
+\emph{Agent loop:} generate, parse the tool calls, execute them, return each result as a \texttt{tool} message, and stop on a plain-text answer or after 4 steps. Decoding is greedy, and both models use the same system prompt.
+\emph{Data:} template-generated; \textbf{600} training and \textbf{100} test requests over 7 types (weather, unit conversion, arithmetic, price, two-city weather with two parallel calls, price$\times$quantity with two sequential calls, and \textbf{24 no-tool requests}). Test requests use disjoint sentence templates and include 4 held-out cities and 3 held-out products; all 100 are unique and none appears in training.
+\emph{LoRA:} rank 16, $\alpha=32$, dropout 0.05 on all attention and MLP projections (8.8M trainable parameters, 1.8\%); loss on assistant turns only (tool calls and final answers); AdamW with learning rate $2\times10^{-4}$, cosine schedule, 5\% warm-up; 2 epochs, batch size 8; bf16 mixed precision; seed 42; one NVIDIA A40.
+
+\begin{table}[h]
+\centering\small
+\caption{Baseline vs.\ LoRA on the same 100 test requests (\%). Validity and accuracy are measured on the 76 requests that need a tool; abstention on the 24 that do not.}
+\begin{tabular}{lcccc}
+\toprule
+ & Call validity & Call accuracy & Abstention & Task success \\
+\midrule
+Baseline & 69.7 & 42.1 & 62.5 & 48.0 \\
+LoRA     & \textbf{100.0} & \textbf{89.5} & \textbf{100.0} & \textbf{85.0} \\
+Change   & +30.3 & +47.4 & +37.5 & +37.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+\vspace{-6pt}
+Task success by request type, baseline $\rightarrow$ LoRA: weather 18.8$\rightarrow$100, price$\times$quantity 0$\rightarrow$100, price 75$\rightarrow$100, conversion 93.8$\rightarrow$100, arithmetic 43.8$\rightarrow$75, no-tool 54.2$\rightarrow$75, two-city weather 12.5$\rightarrow$37.5.
+
+\begin{table}[h]
+\centering\small
+\caption{Failure analysis: number of failed requests per category, and what LoRA fixed, did not fix, and introduced (60 baseline failures $\rightarrow$ 15 LoRA failures).}
+\begin{tabular}{lccccc}
+\toprule
+Category & Baseline & LoRA & Fixed & Not fixed & Introduced \\
+\midrule
+No call (needed a tool, answered or asked the user instead) & 23 & 0 & 17 & 6 & 0 \\
+Wrong tool (invented or missing tool, wrong number of calls) & 19 & 8 & 16 & 3 & 0 \\
+Unnecessary call (tool used for a no-tool request) & 9 & 0 & 3 & 6 & 0 \\
+Wrong answer (no tool needed, factually wrong answer) & 7 & 6 & 7 & 0 & 0 \\
+Wrong argument (right tool, wrong inputs) & 2 & 0 & 2 & 0 & 0 \\
+Ignored result (correct calls, wrong final answer) & 0 & 1 & 0 & 0 & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+\vspace{-6pt}
+``Not fixed'' counts baseline failures that still fail after LoRA, possibly in another category. All 15 LoRA failures were already failures before fine-tuning.
+
+\textbf{What LoRA fixed.} The baseline almost never failed on format (0 malformed calls). Its errors were \emph{decisions}: it asked the user for data instead of calling a tool (23), invented tools such as \texttt{sqrt} or \texttt{calculate\_total} (19), stopped after the first of two required calls, and called tools for plain questions (9).
+LoRA removed every missed and unnecessary call (validity and abstention 100\%) and taught two-step chaining: price$\times$quantity rose from 0\% to 100\%.
+
+\textbf{What it did not fix.} The remaining errors appear where the test wording is far from the training templates.
+For ``Which is warmer, X or Y?'' (trained as ``Compare the weather in X and Y''), the model often queried only one city or invented \texttt{get\_temperature}.
+For ``N split evenly into k parts'', it invented a \texttt{divide} tool.
+It also made factual slips on no-tool questions (e.g., ``Mars is the largest planet''), which reflect the 0.5B model's limited knowledge rather than tool use.
+In one case its calls were correct but its final answer did not match the tool result (``ignored result'').
+LoRA introduced no new failures.
+
+\textbf{Would a better prompt alone have been enough?} Partly.
+A clearer system prompt with a few worked examples would likely fix many \emph{no-call} and \emph{unnecessary-call} decisions, because the baseline already writes valid calls.
+It is unlikely to teach reliable multi-step chaining (0\% $\rightarrow$ 100\% only after fine-tuning) or to stop the model from inventing tool names; these behaviors needed weight updates.
+LoRA's remaining failures on unseen phrasings also show that greater template diversity in the training data would help more than prompt changes.
+
+\textbf{Code.} \texttt{part2\_tool\_agent/} in the repository linked above.
 \end{document}
