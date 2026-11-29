@@ -27,7 +27,35 @@ QUIET_ENV = {
     "HF_HUB_DISABLE_PROGRESS_BARS": "1",     # no download progress bars
     "HF_DATASETS_DISABLE_PROGRESS_BARS": "1",
     "PIP_NO_CACHE_DIR": "1",                 # the pip cache folder is not writable on RunPod
+    # Lets PyTorch reuse GPU memory better, so several jobs fit on one GPU more reliably.
+    "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
 }
+
+
+def usable_cpus() -> int:
+    """How many CPU cores this pod may really use.
+
+    Inside a RunPod container, os.cpu_count() often reports the whole host machine
+    (e.g. 128 cores), not the pod's share. The real limit is in the container's
+    cgroup settings, so we read that first.
+    """
+    try:
+        quota, period = open("/sys/fs/cgroup/cpu.max").read().split()[:2]   # e.g. "800000 100000"
+        if quota != "max":
+            return max(1, int(int(quota) / int(period)))
+    except (OSError, ValueError):
+        pass
+    try:
+        q = int(open("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read())          # older cgroup version
+        per = int(open("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read())
+        if q > 0:
+            return max(1, q // per)
+    except (OSError, ValueError):
+        pass
+    try:
+        return len(os.sched_getaffinity(0))
+    except AttributeError:
+        return os.cpu_count() or 4
 
 
 def quiet():

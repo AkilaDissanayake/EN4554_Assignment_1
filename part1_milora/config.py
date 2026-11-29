@@ -4,7 +4,7 @@ One Config object describes one training run.
 Change the defaults here, or set fields when you create one,
 e.g. ``cfg = Config(method="milora", seed=1)``.
 """
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, asdict
 import json
 import os
 

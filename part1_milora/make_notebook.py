@@ -99,13 +99,12 @@ import matplotlib.pyplot as plt
 import transformers, peft
 from config import Config, TEXT_TARGETS, VISION_TARGETS
 from data import load_subsets
-from train import (load_processor, load_base_model, train, load_trained,
-                   check_identity_at_init, device, set_seed)
+from train import load_processor, load_base_model, load_trained, check_identity_at_init
 from evaluate import evaluate_model
 from milora import init_svd_adapters, summarize_init
 from amp import amp_dtype
 import analysis
-from parallel import run_jobs, python_job, report
+from parallel import run_jobs, python_job, report, usable_cpus
 
 pd.set_option("display.width", 200)
 
@@ -114,8 +113,9 @@ SEEDS = [0, 1, 2]
 RANK = 16
 PARALLEL = 4
 RUN_BONUS = True
-# CPU cores for loading images, shared between the parallel runs
-WORKERS = max(1, (os.cpu_count() or 4) // PARALLEL - 1)
+# CPU cores for loading images, shared between the parallel runs (at most 4 per run)
+CPUS = usable_cpus()
+WORKERS = max(1, min(4, CPUS // PARALLEL - 1))
 
 def free():
     gc.collect(); torch.cuda.empty_cache()
@@ -131,7 +131,7 @@ display(pd.Series({
     "seeds": ", ".join(map(str, SEEDS)),
     "rank": RANK,
     "runs at once": PARALLEL,
-    "CPU cores (image loaders per run)": f"{os.cpu_count()} ({WORKERS})",
+    "CPU cores (image loaders per run)": f"{CPUS} ({WORKERS})",
     "bonus runs": RUN_BONUS,
 }, name="setting").to_frame())
 """)
@@ -230,22 +230,26 @@ After training we measure three things:
 
 There are 4 methods × 3 seeds = 12 runs, plus 3 bonus runs.
 They run `PARALLEL` at a time on one GPU, each as a separate program.
+The bonus runs train the image part, which needs much more GPU memory, so they run afterwards, 2 at a time.
 Each run's full output is saved in `results/logs/`.
 """)
 
 code(r"""
-jobs = []
-plan = [(m, s, "text") for s in SEEDS for m in METHODS]
-if RUN_BONUS:
-    plan += [(m, 0, "vision") for m in ["lora", "milora", "pissa"]]
-for m, s, place in plan:
+def make_job(m, s, place):
     cfg = Config(out_root=OUT_ROOT, rank=RANK, method=m, seed=s, placement=place)
-    jobs.append(python_job(cfg.run_name, "run_experiment.py",
-                           {"method": m, "seed": s, "placement": place, "rank": RANK,
-                            "out_root": OUT_ROOT, "num_workers": WORKERS},
-                           cwd=CODE_DIR, done_file=os.path.join(cfg.run_dir, "metrics.json")))
+    return python_job(cfg.run_name, "run_experiment.py",
+                      {"method": m, "seed": s, "placement": place, "rank": RANK,
+                       "out_root": OUT_ROOT, "num_workers": WORKERS},
+                      cwd=CODE_DIR, done_file=os.path.join(cfg.run_dir, "metrics.json"))
 
-status = run_jobs(jobs, max_parallel=PARALLEL, log_dir=os.path.join(OUT_ROOT, "logs"))
+logs = os.path.join(OUT_ROOT, "logs")
+# 1) Main runs: language part, every method and seed.
+status = run_jobs([make_job(m, s, "text") for s in SEEDS for m in METHODS],
+                  max_parallel=PARALLEL, log_dir=logs)
+# 2) Bonus runs: image part, at most 2 at a time because they need more GPU memory.
+if RUN_BONUS:
+    status.update(run_jobs([make_job(m, 0, "vision") for m in ["lora", "milora", "pissa"]],
+                           max_parallel=min(2, PARALLEL), log_dir=logs))
 report(status)          # stops here with a clear message if a run failed
 """)
 

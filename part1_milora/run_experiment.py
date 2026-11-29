@@ -28,8 +28,13 @@ def main():
     ap.add_argument("--num_workers", type=int, default=2)
     a = ap.parse_args()
 
+    # Training the image part keeps much more in GPU memory than training the language part.
+    # Use batches of 4 with 4 batches per update: the model still sees 16 examples per update,
+    # so results are comparable, but it needs about half the GPU memory.
+    small = a.placement != "text"
     cfg = Config(method=a.method, seed=a.seed, placement=a.placement, rank=a.rank,
-                 out_root=a.out_root, num_workers=a.num_workers)
+                 out_root=a.out_root, num_workers=a.num_workers,
+                 batch_size=4 if small else 8, grad_accum=4 if small else 2)
     # metrics.json is written last, so if it exists this run is completely finished.
     if os.path.exists(os.path.join(cfg.run_dir, "metrics.json")):
         print("already done:", cfg.run_name)

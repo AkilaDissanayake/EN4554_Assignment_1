@@ -76,7 +76,7 @@ code(r"""
 import json, torch, pandas as pd
 from collections import Counter
 from tools import run_tool
-from agent import Agent, parse_tool_calls
+from agent import parse_tool_calls
 import dataset
 from train import set_seed
 from evaluate import summarize, per_category, failure_table, failures_frame
